@@ -51,7 +51,8 @@ needs.
 Done: the stack comes up, the three URLs answer, both frontends reach the database through the
 backend, authors sign in against the UNICHE IdP and the backend validates their tokens.
 
-Not yet: Catalogue integration (what a signed-in user may do), database migrations, HTTPS,
+Not yet: Catalogue integration, which decides what a signed-in user may do (documented in
+[docs/catalogue_integration](./docs/catalogue_integration/README.md), not implemented), database migrations, HTTPS,
 production images and CI. The platform contract a tool has to implement (tokens, authorization,
 project lifecycle) is described in the `UNICHEauthoringToolReferenceImplementation` integration
 reference.

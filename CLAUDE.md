@@ -46,7 +46,10 @@ run and test; keep both current when a command, variable, hostname or port chang
 - `docs/<integration>/` holds one folder per platform integration (`docs/idp_integration` for the
   UNICHE IdP). Each document states whether it describes implemented behaviour or a design; update
   that status line when the implementation lands.
-- The IdP documents stay free of Catalogue topics; those get their own folder.
+- The IdP documents stay free of Catalogue topics; those live in `docs/catalogue_integration`.
+- The Catalogue's API reference is https://catalogue.uniche-eccch.eu/swagger-ui/index.html
+  (OpenAPI at `/v3/api-docs`). Check endpoint shapes there before changing the Catalogue docs or
+  code; it wins over anything written in this repository.
 
 ## Commits
 
