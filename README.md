@@ -54,9 +54,9 @@ To build the same thing in another stack, read [docs/architecture.md](./docs/arc
 compose.yaml             topology: services, routing, environment
 compose.override.yaml    local development: dev images, bind-mounted source, hot reload
 .env.example             every variable, documented; copy to .env
-Makefile                 setup, up, down, clean, ps, logs, smoke, e2e, catalogue-api-check, backend-test, backend-compile
+Makefile                 setup, up, down, clean, ps, logs, smoke, e2e, catalogue-api-check, repository-api-check, backend-test, backend-compile
 scripts/smoke.sh         checks the URLs, the route rules and CORS of the running stack
-scripts/catalogue-api.sh compares the live Catalogue API with the copy tracked in docs/
+scripts/api-snapshot.sh  compares the live Catalogue and Repository APIs with the copies tracked in docs/
 e2e/                     browser test against the live IdP and Catalogue (needs two test users)
 docs/                    architecture and porting guide; one folder per platform integration
 tool_authoring_backend/  Spring Boot application

@@ -13,6 +13,8 @@ run and test; keep both current when a command, variable, hostname or port chang
 - `make e2e`: browser test against the live IdP and Catalogue; needs `.env.e2e.local` and Node on
   the host. It writes to the live Catalogue: one reused test project, nothing else. Run it after a
   change to a flow, not routinely.
+- `make catalogue-api-check` / `make repository-api-check`: has a platform API changed since the
+  tracked copy in `docs/` was taken.
 - `make backend-compile`: recompile so that devtools restarts the backend.
 - Frontend type-check and build: `docker compose exec tool_experience pnpm build` (same for
   `tool_authoring_frontend`); delete the resulting `dist/`.
@@ -84,6 +86,13 @@ run and test; keep both current when a command, variable, hostname or port chang
   document. `make catalogue-api-check` diffs it against the live one; run it before working on
   the Catalogue integration. Update the copy (`make catalogue-api-update`) only in the commit that
   adapts code and docs to the change. Never edit the file by hand.
+- `docs/repository_integration/` is a design (not implemented). Its tracked copy of the
+  Repository's OpenAPI document is `repository-openapi.yaml`, with the same rules:
+  `make repository-api-check`, `make repository-api-update`, never edited by hand. The reference
+  is https://ai-gateway.uniche-eccch.eu/docs?urls.primaryName=UNICHE+Repository.
+- The Repository is live and shared, with no test instance. Never delete or edit assets there
+  that this work did not create; create test assets as `private` with a title that says so. The
+  tool itself never deletes at the Repository: removing a project asset is local only.
 - The Catalogue's API reference is https://catalogue.uniche-eccch.eu/swagger-ui/index.html
   (OpenAPI at `/v3/api-docs`). Check endpoint shapes there before changing the Catalogue docs or
   code; it wins over anything written in this repository.

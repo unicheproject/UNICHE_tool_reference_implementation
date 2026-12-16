@@ -69,6 +69,12 @@ Root package `eu.uniche.tool.authoring` in `tool_authoring_backend`.
 | `platform/catalogue` | The only code that calls the Catalogue. An interface (`CatalogueClient`) and one HTTP implementation. | Forwards **the user's own token**, unchanged. Has timeouts. Maps `401`/`403`/`404`/`4xx` through and **everything else to `503`**; a failure is never "allowed". Never logs or stores the token. |
 | `platform/access` | Turns "this user wants project X" into a yes or no. | `requireProject(id)`: ask the Catalogue for the project with the user's token; refuse a project of another tool as not found; create or refresh the tool's row for it; return it. It is the only way to obtain a project. Variants refuse archived projects for changes, and non-managers for manager-only actions. A `404` retires the tool's row only if the asker is a manager of its organisation. Short caches only (seconds). |
 
+**Planned:** `platform/repository`, the only code that will call the UNICHE Repository, with the
+same contract as `platform/catalogue` (the user's token, timeouts, anything unclear becomes `503`)
+and one more rule: URLs are built from the configured base and an id, never taken from a response.
+The `asset` module gains import, export and provenance on top of it. Design:
+[repository_integration](./repository_integration/README.md).
+
 ### Tool layer
 
 | Module | Job | Contract to keep when porting |

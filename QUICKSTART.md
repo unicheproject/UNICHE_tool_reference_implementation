@@ -140,6 +140,16 @@ make catalogue-api-check     # has the Catalogue's API changed since this tool w
 It compares the live OpenAPI document with the copy tracked in
 `docs/catalogue_integration/catalogue-openapi.json` (needs `python3` on the host).
 
+```bash
+make repository-api-check    # the same for the UNICHE Repository's API
+```
+
+The Repository integration is a design so far
+([docs/repository_integration](./docs/repository_integration/README.md)); its copy is
+`docs/repository_integration/repository-openapi.yaml`. Both checks read their URLs from `.env`: a
+`.env` from before this needs `REPOSITORY_BASE_URL` and `REPOSITORY_OPENAPI_URL` from
+`.env.example`.
+
 ### End-to-end test
 
 ```bash
