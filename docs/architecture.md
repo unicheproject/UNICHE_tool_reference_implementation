@@ -67,13 +67,8 @@ Root package `eu.uniche.tool.authoring` in `tool_authoring_backend`.
 |---|---|---|
 | `platform/security` | Validates the bearer token of every request and decides which routes need one. | Signature against the realm's JWKS, issuer, expiry, and `aud` contains `uniche-platform`. Routes are protected unless they are under `/api/v1/public/`. CORS allows exactly the two frontend origins. Gives the rest of the code two things: the user's `sub`, and the raw token. Details: [idp_integration/backend.md](./idp_integration/backend.md). |
 | `platform/catalogue` | The only code that calls the Catalogue. An interface (`CatalogueClient`) and one HTTP implementation. | Forwards **the user's own token**, unchanged. Has timeouts. Maps `401`/`403`/`404`/`4xx` through and **everything else to `503`**; a failure is never "allowed". Never logs or stores the token. |
+| `platform/repository` | The only code that calls the UNICHE Repository (asset storage). An interface (`RepositoryClient`) and one HTTP implementation. | The same contract as `platform/catalogue`: the user's own token, timeouts, anything unclear becomes `503`. One more rule: every URL is built from the configured base and an id; a link found in a response is never followed. Never deletes at the Repository. Details: [repository_integration/backend.md](./repository_integration/backend.md). |
 | `platform/access` | Turns "this user wants project X" into a yes or no. | `requireProject(id)`: ask the Catalogue for the project with the user's token; refuse a project of another tool as not found; create or refresh the tool's row for it; return it. It is the only way to obtain a project. Variants refuse archived projects for changes, and non-managers for manager-only actions. A `404` retires the tool's row only if the asker is a manager of its organisation. Short caches only (seconds). |
-
-**Planned:** `platform/repository`, the only code that will call the UNICHE Repository, with the
-same contract as `platform/catalogue` (the user's token, timeouts, anything unclear becomes `503`)
-and one more rule: URLs are built from the configured base and an id, never taken from a response.
-The `asset` module gains import, export and provenance on top of it. Design:
-[repository_integration](./repository_integration/README.md).
 
 ### Tool layer
 
@@ -81,9 +76,9 @@ The `asset` module gains import, export and provenance on top of it. Design:
 |---|---|---|
 | `organisation` | The first two pages: organisations to choose from, one organisation's projects, creating a project. | Lists come from the Catalogue, per request, filtered to this tool's slug. Creating a project happens in the Catalogue first ("create-up"); the tool slug comes from configuration, never from the browser. |
 | `project` | The companion row and everything about one project. | The row's key is the Catalogue's project UUID. Catalogue fields (title, image) are changed *at the Catalogue* and only copied here; tool fields (description, published) live here only. Publication is for managers and writes the public snapshot. |
-| `asset` | Images attached to a project. | Every route goes through the access check of its project. Metadata in the database, bytes in storage, addressed by ids the backend generated. |
-| `storage` | Where bytes live, and what counts as an image. | A three-method interface (save, load, delete by key). Types are detected from the file's first bytes, not from what the client claims. |
-| `publicapi` | What the anonymous experience app reads. | Read-only, no token, **no Catalogue call**. Serves only published projects, from the tool's own data. |
+| `asset` | The assets attached to a project (images, 3D models), and their link to the UNICHE Repository: search, import, export. | Every route goes through the access check of its project, the Repository ones too. Metadata in the database, bytes in storage, addressed by ids the backend generated. What kinds of file are accepted is one table (`AssetKinds`). A project asset is always a local copy; the link and the attribution are stored with it ([provenance](./repository_integration/provenance.md)). Imported bytes are checked like uploaded ones, plus the Repository's checksum. Removing an asset is local only. |
+| `storage` | Where bytes live, and what a file is. | A three-method interface (save, load, delete by key). Types are detected from the file's first bytes, not from what the client claims. |
+| `publicapi` | What the anonymous experience app reads. | Read-only, no token, **no Catalogue and no Repository call**. Serves only published projects, from the tool's own data, including the attribution of assets that came from the Repository. |
 | `common` | The error shape. | One body for every failure: `{"code", "message"}`, with the HTTP status carrying the meaning. |
 
 The request path through them is always the same:
@@ -110,10 +105,11 @@ of having an anonymous audience. See
 |---|---|---|
 | `platform/auth.ts` | platform | The only file that knows the OIDC library. Offers `initAuth`, `login`, `logout`, `getToken` (always fresh), `profile`. Tokens stay in memory. |
 | `platform/http.ts` | platform | The only file that calls `fetch` on the API. Attaches the token, turns failures into `ApiError` with a status and a message, signs in again on `401`. |
+| `platform/repository/` | platform | The UNICHE Repository in the UI: the calls (to the tool's backend, never to the Repository), the search, the info popup, the export popup and the metadata form. Knows a project id and an asset id, nothing of the tool's pages. |
 | `api/*.ts` | tool | One file per resource: typed functions over `platform/http.ts`. No UI, no state. This is the list of what the backend offers. |
 | `router.ts` | tool | Addresses of the pages, including the Portal's `?project={uuid}`. |
 | `views/*.vue` | tool | One per page. They call `api/*`, hold the page's state and render it. |
-| `components/*.vue` | shared | `AuthedImage` (an image behind a token), `ErrorNotice` (a failed call), `Diagnostics`. |
+| `components/*.vue` | shared | `AuthedImage` (an image behind a token), `ErrorNotice` (a failed call), `ModalDialog` (the popup frame), `AddAssetDialog` (upload or search), `Diagnostics`. |
 
 A view never calls `fetch` and never touches a token; an `api` module never renders anything. In
 another framework the same four pieces exist under other names: an auth wrapper, an HTTP wrapper,
@@ -147,6 +143,11 @@ What a tool in any stack must do to be a correct UNICHE tool, in the order to bu
    an explicit decision about what is public.
 10. **Never trust the client** about who may do something or what a file is. The UI hides what a
     user may not do; the backend refuses it.
+11. **Call the Repository only from the backend, with the user's token**, and build its URLs
+    yourself. Keep project assets as local copies; store the Repository asset id, version id,
+    file id and checksum with each copy, and the attribution (title, creator, licence, source)
+    to show next to it. Check imported bytes like uploaded ones. Make an export retry-safe with
+    a stored idempotency key. Never delete at the Repository.
 
 ## What was left simple
 

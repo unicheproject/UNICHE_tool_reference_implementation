@@ -23,7 +23,7 @@ import eu.uniche.tool.authoring.storage.FileStorage;
  * What the anonymous experience app reads: published projects, read-only.
  *
  * <p>There is no user here, so there is no token to forward and <b>no call to the Catalogue</b>.
- * Everything comes from the tool's own database and storage, including the copies of the
+ * (and none to the Repository). Everything comes from the tool's own database and storage, including the copies of the
  * organisation name and the image that signed-in users left there
  * ({@link eu.uniche.tool.authoring.project.PublicSnapshot}). The only gate is the publication flag:
  * every query goes through {@code findPublished}, so an unpublished or deleted project does not
@@ -55,7 +55,14 @@ public class PublicProjectController {
 		}
 	}
 
-	public record PublicAsset(UUID id, String filename) {
+	/**
+	 * @param kind what the file behind {@code /content} is ({@code image}, {@code 3d})
+	 * @param hasThumbnail whether {@code /thumbnail} has a preview image
+	 * @param attribution title, creator, licence and source of an asset that is linked to the UNICHE
+	 * Repository, copied when the link was made; null for the project's own uploads
+	 */
+	public record PublicAsset(UUID id, String filename, String kind, boolean hasThumbnail,
+			AssetRow.Attribution attribution) {
 	}
 
 	public record PublicProject(UUID id, String name, String organisation, boolean hasImage, String description,
@@ -72,7 +79,8 @@ public class PublicProjectController {
 		ProjectRow row = published(projectId);
 		List<PublicAsset> publicAssets = assets.findByProject(projectId)
 			.stream()
-			.map(asset -> new PublicAsset(asset.id(), asset.originalFilename()))
+			.map(asset -> new PublicAsset(asset.id(), asset.originalFilename(), asset.kind(), asset.thumbnail() != null,
+					asset.link() == null ? null : asset.link().attribution()))
 			.toList();
 		return new PublicProject(row.id(), row.name(), row.publicOrgName(), row.publicImageKey() != null,
 				row.description(), publicAssets);
@@ -97,6 +105,21 @@ public class PublicProjectController {
 		AssetRow asset = assets.find(projectId, assetId).orElseThrow(PublicProjectController::notFound);
 		byte[] bytes = storage.load(asset.storageKey()).orElseThrow(PublicProjectController::notFound);
 		return ResponseEntity.ok().contentType(MediaType.parseMediaType(asset.contentType())).cacheControl(CACHE).body(bytes);
+	}
+
+	/** The preview image of an asset that cannot be shown as it is (a 3D model). */
+	@GetMapping("/{projectId}/assets/{assetId}/thumbnail")
+	ResponseEntity<byte[]> thumbnail(@PathVariable UUID projectId, @PathVariable UUID assetId) {
+		published(projectId);
+		AssetRow asset = assets.find(projectId, assetId).orElseThrow(PublicProjectController::notFound);
+		if (asset.thumbnail() == null) {
+			throw notFound();
+		}
+		byte[] bytes = storage.load(asset.thumbnail().storageKey()).orElseThrow(PublicProjectController::notFound);
+		return ResponseEntity.ok()
+			.contentType(MediaType.parseMediaType(asset.thumbnail().contentType()))
+			.cacheControl(CACHE)
+			.body(bytes);
 	}
 
 	private ProjectRow published(UUID projectId) {

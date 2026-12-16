@@ -37,7 +37,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  */
 @WebMvcTest(controllers = { MeController.class, PublicPingController.class },
 		properties = { "app.cors.allowed-origins=" + ApiSecurityTest.AUTHORING + "," + ApiSecurityTest.EXPERIENCE,
-				"app.catalogue.base-url=http://catalogue.test", "app.tool.slug=test-tool" })
+				"app.catalogue.base-url=http://catalogue.test", "app.repository.base-url=http://repository.test", "app.tool.slug=test-tool" })
 @Import(SecurityConfig.class)
 class ApiSecurityTest {
 

@@ -11,8 +11,10 @@ run and test; keep both current when a command, variable, hostname or port chang
 - `make backend-test`: backend tests, inside the backend container (they use the stack's
   PostgreSQL in a throwaway schema, so the stack must be up).
 - `make e2e`: browser test against the live IdP and Catalogue; needs `.env.e2e.local` and Node on
-  the host. It writes to the live Catalogue: one reused test project, nothing else. Run it after a
-  change to a flow, not routinely.
+  the host. It writes to the live Catalogue: one reused test project, nothing else. It only reads
+  from the live Repository; `E2E_REPOSITORY_EXPORT=1 make e2e` also exports, which leaves an
+  asset there that cannot be deleted, so do that only when the export itself changed. Run it
+  after a change to a flow, not routinely.
 - `make catalogue-api-check` / `make repository-api-check`: has a platform API changed since the
   tracked copy in `docs/` was taken.
 - `make backend-compile`: recompile so that devtools restarts the backend.
@@ -45,7 +47,8 @@ run and test; keep both current when a command, variable, hostname or port chang
   never configure the two sides separately.
 - Tokens stay in memory in the browser, never in web storage.
 - Backend security tests use `TestIdp` (local key and JWKS) and the real decoder; they must not
-  need the live IdP. Likewise `StubCatalogue` stands in for the Catalogue.
+  need the live IdP. Likewise `StubCatalogue` stands in for the Catalogue and `StubRepository`
+  for the Repository.
 
 ## Architecture
 
@@ -68,6 +71,15 @@ run and test; keep both current when a command, variable, hostname or port chang
 - Uploads: type detected from the bytes, storage keys built from UUIDs, bytes behind `FileStorage`.
 - In the frontends only `platform/http.ts` (authoring) and `api.ts` (experience) call `fetch`.
   Views go through `src/api/*`. Protected images use `AuthedImage`.
+- Only `HttpRepositoryClient` calls the Repository, with the current user's token, and it builds
+  every URL from `REPOSITORY_BASE_URL` and an id; never follow a `url` or `uploadUrl` from a
+  response. The frontends never call the Repository.
+- A project asset is a local copy. Its link to the Repository and its attribution are columns of
+  `project_asset`; `DELETE` of an asset makes no Repository call. Repository routes sit under a
+  project and go through `ProjectAccess` like the rest.
+- What kinds of file the tool accepts is the table in `AssetKinds`; nothing else lists types.
+  The frontend's popups for the Repository live in `src/platform/repository/` and take ids and
+  events, never the tool's own types.
 - `TOOL_SLUG=iguide` is the real iGuide tool. Never create, rename or otherwise change projects in
   the live Catalogue except the e2e test project ("Ref-impl e2e test").
 - Test credentials live only in `.env.e2e.local` (ignored). Never put them in a tracked file, a
@@ -86,8 +98,9 @@ run and test; keep both current when a command, variable, hostname or port chang
   document. `make catalogue-api-check` diffs it against the live one; run it before working on
   the Catalogue integration. Update the copy (`make catalogue-api-update`) only in the commit that
   adapts code and docs to the change. Never edit the file by hand.
-- `docs/repository_integration/` is a design (not implemented). Its tracked copy of the
-  Repository's OpenAPI document is `repository-openapi.yaml`, with the same rules:
+- `docs/repository_integration/` covers the UNICHE Repository (implemented; editing a Repository
+  asset is still a design). Its tracked copy of the Repository's OpenAPI document is
+  `repository-openapi.yaml`, with the same rules:
   `make repository-api-check`, `make repository-api-update`, never edited by hand. The reference
   is https://ai-gateway.uniche-eccch.eu/docs?urls.primaryName=UNICHE+Repository.
 - The Repository is live and shared, with no test instance. Never delete or edit assets there

@@ -35,14 +35,22 @@ public class ImageValidator {
 					"The image is larger than the limit of " + (maxBytes / (1024 * 1024)) + " MB.");
 		}
 		String type = detect(bytes);
-		if (type == null) {
+		if (type == null || !type.startsWith("image/")) {
 			throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_IMAGE",
 					"Only PNG, JPEG and WebP images are accepted.");
 		}
 		return type;
 	}
 
-	static String detect(byte[] b) {
+	/**
+	 * The media type the first bytes say this is, or null when it is nothing this tool knows. Besides
+	 * the three image types it recognises a binary glTF 3D model, which {@code asset.AssetKinds}
+	 * accepts for the 3D kind.
+	 */
+	public static String detect(byte[] b) {
+		if (startsWith(b, 0, "glTF".getBytes(StandardCharsets.US_ASCII))) {
+			return "model/gltf-binary";
+		}
 		if (startsWith(b, 0, new byte[] { (byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A })) {
 			return "image/png";
 		}

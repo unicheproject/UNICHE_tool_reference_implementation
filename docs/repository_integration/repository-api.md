@@ -1,7 +1,8 @@
 # The Repository API, as a tool uses it
 
-**Status: design, not implemented.** The behaviour described here was read from the OpenAPI
-document and, where marked *verified*, observed on the live service on 2026-12-16.
+**Status: implemented**, except the edit call (`POST /assets/{id}/versions`), which the tool does
+not make yet. The behaviour described here was read from the OpenAPI document and, where marked
+*verified*, observed on the live service on 2026-12-16.
 
 The authoritative reference is the Swagger UI:
 https://ai-gateway.uniche-eccch.eu/docs?urls.primaryName=UNICHE+Repository. The version this
@@ -21,7 +22,7 @@ All paths below are relative to `REPOSITORY_BASE_URL`
 | `GET /files/{fileId}` | import, preview | The bytes; `Content-Type` is the file's media type. |
 | `POST /assets:upload` | export | Multipart: `metadata` (JSON), `file`, optional `visibility` and `sha256`. Header `Idempotency-Key` is required. |
 | `POST /assets/{id}/versions/{versionId}/files` then `PUT /uploads/{uploadId}` | export of a thumbnail | Two steps: declare the file, then send its bytes. |
-| `POST /assets/{id}/versions` | edit metadata | Header `If-Match` is required. Creates a new version. |
+| `POST /assets/{id}/versions` | edit metadata (**not called yet**) | Header `If-Match` is required. Creates a new version. |
 
 Not used: `POST /assets` (create without a file), `PATCH /assets/{id}` (change visibility),
 `DELETE /assets/{id}` (the tool never deletes at the Repository), `GET /assets/{id}/versions`,
@@ -102,7 +103,7 @@ asset types). The tool's metadata form takes its option lists from there.
 | Paging | `limit=1` returns `nextCursor`; passing it as `cursor` continues. |
 | ETag | `GET /assets/{id}` returns `ETag: "<currentVersionId>"`. |
 | Files | `GET /files/{id}` needs the token, returns the declared media type, and the bytes match the declared `sha256` and `sizeBytes`. No `Content-Disposition`. |
-| Upload | `POST /assets:upload` returns `201` with the asset, `Location` and `ETag`; `source` is `local`. Sending the same request again with the same `Idempotency-Key` returns the same asset. |
+| Upload | `POST /assets:upload` returns `201` with the asset, `Location` and `ETag`; `source` is `local`; no `ownerId`, with a `dev-cli` token and with the tool's own client's token alike. Sending the same request again with the same `Idempotency-Key` returns the same asset. |
 | Thumbnail | `POST …/files` with `role: thumbnail` returns `201` with `uploadUrl`; `PUT` of the bytes there returns `204` and the file becomes `available`. The asset's `ETag` does not change. |
 | Edit without `If-Match` | `400`. |
 | Edit by a non-owner | `403` with `{"title": "only the owner can edit an asset"}`, before `If-Match` is looked at. Also for an administrator, and also on assets nobody owns. |

@@ -1,6 +1,7 @@
 # Provenance: what the tool stores about an asset
 
-**Status: design, not implemented.**
+**Status: implemented.** Editing a Repository asset from the tool is not; the section on ownership
+says what will decide it.
 
 A project asset is a local copy with a record of where it came from or went to. The record has to
 answer four questions later, without the Repository's help: *which asset* is this, *which state*
@@ -11,7 +12,7 @@ This concerns project assets only. The project's own image is the Catalogue's br
 
 ## The columns
 
-Added to `project_asset` by a new Liquibase changeset. All are null for an asset that was uploaded
+Added to `project_asset` by the changeset `002-asset-kinds-and-provenance`. All are null for an asset that was uploaded
 from a computer and never exported, except `kind`.
 
 | Column | Meaning |
@@ -19,7 +20,7 @@ from a computer and never exported, except `kind`.
 | `kind` | The asset kind (`image`, `3d`). Existing rows become `image`. |
 | `thumbnail_storage_key`, `thumbnail_content_type`, `thumbnail_size_bytes` | The thumbnail of a kind that requires one. |
 | `repository_asset_id` | The Repository asset this row is linked to. **The id that must never be lost.** |
-| `repository_version_id` | The version that was current when the copy was taken, the export made, or the last edit saved through the tool. |
+| `repository_version_id` | The version that was current when the copy was taken or the export made. |
 | `repository_file_id` | The Repository file whose bytes this row holds. |
 | `repository_sha256` | The checksum of those bytes, as verified on import or sent on export. |
 | `repository_link` | `imported` or `exported`. |
@@ -46,8 +47,8 @@ by the info popup. The tool does not mirror it.
 ## Ownership
 
 The Repository decides who owns an asset and who may edit it. The tool asks it every time the info
-popup opens and shows the form as editable only when the Repository's `ownerId` is the current
-user and the asset is not read-only.
+popup opens and reports whether the Repository's `ownerId` is the current user (`ownedByYou`).
+Editing, once implemented, will be offered on that answer and on the asset not being read-only.
 
 `repository_linked_by` with `repository_link = exported` records who exported the asset. It is
 shown ("exported by you on …") and it is useful when something has to be traced. It is **not** a

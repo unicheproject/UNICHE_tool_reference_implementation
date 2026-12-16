@@ -11,9 +11,10 @@ spring:
   servlet:
     multipart:
       # The servlet container refuses larger uploads before the application sees them. Slightly
-      # above the asset limit, so that the application's own, clearer error is the one users get.
-      max-file-size: 12MB
-      max-request-size: 13MB
+      # above the largest asset limit (a 3D model, plus its thumbnail in the same request), so that
+      # the application's own, clearer error is the one users get.
+      max-file-size: 55MB
+      max-request-size: 70MB
   security:
     oauth2:
       resourceserver:
@@ -38,6 +39,9 @@ app:
   catalogue:
     # No default: a backend that silently reads another Catalogue looks healthy while it is wrong.
     base-url: ${CATALOGUE_BASE_URL}
+  repository:
+    # Base URL of the UNICHE Repository API, without a trailing slash. No default, as above.
+    base-url: ${REPOSITORY_BASE_URL}
   tool:
     # This tool's slug in the Catalogue's tool registry. No default, for the same reason.
     slug: ${TOOL_SLUG}
@@ -45,6 +49,7 @@ app:
     dir: ${ASSET_STORAGE_DIR:/data/assets}
   assets:
     max-bytes: ${ASSET_MAX_BYTES:10485760}
+    max-3d-bytes: ${ASSET_3D_MAX_BYTES:52428800}
     max-per-project: ${ASSET_MAX_PER_PROJECT:50}
   cors:
     # Comma-separated browser origins allowed to call /api/**, e.g.

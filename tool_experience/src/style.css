@@ -315,3 +315,9 @@ dd {
   margin-top: 3rem;
   font-size: 0.8rem;
 }
+
+.attribution {
+  font-size: 0.8rem;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}

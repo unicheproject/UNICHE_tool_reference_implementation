@@ -5,19 +5,20 @@ assets (images, 3D models, video, documents) with their metadata and edit histor
 in two directions: it **imports** an asset somebody already stored there, and it **exports** an
 asset its own user uploaded, so that other tools can use it.
 
-**Status: design, not implemented.** Nothing in `tool_authoring_backend` or the frontends calls
-the Repository yet. What these documents say about the Repository's behaviour was checked against
-the live service on 2026-12-16; each such statement is marked *verified*. Two findings block part
-of the design: read [Open questions](#open-questions) first.
+**Status: implemented**, except editing a Repository asset's metadata (a new version), which is a
+design and waits for [open question 1](#open-questions). Search, import, the info popup, export,
+asset kinds and provenance are in the code and covered by `make backend-test` and `make e2e`.
+What these documents say about the Repository's behaviour was checked against the live service on
+2026-12-16; each such statement is marked *verified*.
 
 | Document | Read it to |
 |---|---|
 | this file | understand the flows, the rules and what is still open |
 | [repository-api.md](./repository-api.md) | see the Repository endpoints a tool calls, what they return and what was verified |
-| [backend.md](./backend.md) | the planned integration in `tool_authoring_backend`: client, routes, flows, errors |
+| [backend.md](./backend.md) | the integration in `tool_authoring_backend`: client, routes, flows, errors |
 | [frontend.md](./frontend.md) | the popups in the authoring UI and the configurable picker |
 | [provenance.md](./provenance.md) | what the tool stores about each asset, ownership, deletion, attribution in the public view |
-| [repository-openapi.yaml](./repository-openapi.yaml) | the Repository's OpenAPI document as it was when this design was last checked against it |
+| [repository-openapi.yaml](./repository-openapi.yaml) | the Repository's OpenAPI document as it was when this integration was last checked against it |
 
 ## The Repository
 
@@ -44,7 +45,8 @@ search behind one backend method so that it can be pointed elsewhere later.
 ### Following changes of the API
 
 [`repository-openapi.yaml`](./repository-openapi.yaml) is a tracked copy of the OpenAPI document,
-stored byte for byte. It records which version of the API this integration was designed against.
+stored byte for byte. It records which version of the API this integration was written and tested
+against.
 
 ```bash
 make repository-api-check     # compares the live document with the copy; prints the diff, exits 1 on a change
@@ -52,8 +54,9 @@ make repository-api-update    # replaces the copy with the live document
 ```
 
 When the check reports a change: read the diff, look at the endpoints this tool uses
-([repository-api.md](./repository-api.md#endpoints)), adapt the documents (and, once it exists,
-the code in `platform/repository`), then update the copy **in the same commit**. The copy always
+([repository-api.md](./repository-api.md#endpoints)), adapt `platform/repository` (models, client),
+the option lists of the metadata form (`src/platform/repository/options.ts`) and these documents,
+then update the copy **in the same commit**. The copy always
 means "the version this integration was last checked against". Never edit it by hand.
 
 ## The model
@@ -81,9 +84,9 @@ audience and the public view never depends on the Repository being up.
    Import on a result downloads the file into the tool's storage, records the link and the
    attribution, and closes the popup.
 3. **Repository info.** Every linked asset carries an icon that opens a popup: the asset on the
-   left, its metadata on the right, read live from the Repository. It is read-only unless the
-   Repository says the asset belongs to the user; then the user may edit the metadata, and saving
-   creates a new version.
+   left, its metadata on the right, read live from the Repository. It is read-only. *Designed, not
+   implemented:* when the Repository says the asset belongs to the user, the same popup lets them
+   edit the metadata, and saving creates a new version.
 4. **Export.** Every asset that is not linked carries another icon: *Export to UNICHE
    Repository*. The popup shows the asset on the left and, on the right, every metadata field the
    Repository accepts. Exporting creates the asset at the Repository and records the link. From
@@ -124,9 +127,10 @@ each one bites.
    `POST /assets:upload` came back without `ownerId`. After that, `POST /assets/{id}/versions`
    and `DELETE /assets/{id}` answer `403 only the owner can edit an asset` / `only the owner can
    delete an asset`, for the creator and for a platform administrator alike. The token came from
-   the gateway's documentation login (client `dev-cli`); whether a token from a tool's own client
-   gets an owner recorded is **not verified**. Until this is settled, the "edit your own asset"
-   half of the Repository info popup cannot work, and an export cannot be undone.
+   the gateway's documentation login (client `dev-cli`). The same happens with a token from this
+   tool's own client (`ref-implementation-web`): an asset exported through the tool on 2026-12-16
+   also has no owner. Until this is settled, the "edit your own asset" half of the Repository
+   info popup cannot work, which is why it is not implemented, and an export cannot be undone.
 2. **An ownerless private asset is invisible in lists but readable by id.** The same asset does
    not appear in `GET /assets` under any filter, yet `GET /assets/{id}` and its files answer `200`
    for both test accounts. Whether a third, unrelated user can read it was not tested.
@@ -141,9 +145,15 @@ each one bites.
 - **Writes go to the live, shared Repository.** There is no test instance. An export made while
   trying the tool is a real asset that other tools can find if it is public. Export test assets
   as `private`, with a title that says what they are.
-- **A leftover test asset exists**: `01a27f5b-dc57-7e42-97c8-46acc179bd82`, private, titled
-  "Ref-impl e2e test asset (safe to delete)". It was created while verifying the API and could not
-  be deleted (open question 1). It needs a Repository administrator to remove it.
+- **Two leftover test assets exist**: `01a27f5b-dc57-7e42-97c8-46acc179bd82` and
+  `01a27f70-3b32-7b2b-8104-94d92763bc6c`, both private and titled "Ref-impl e2e test asset (safe
+  to delete)". They were created while verifying the API and the export, and could not be deleted
+  (open question 1). They need a Repository administrator to remove them.
+- **`make e2e` imports but does not export.** Importing only reads from the Repository. The export
+  step runs when asked for (`E2E_REPOSITORY_EXPORT=1 make e2e`) and leaves one more private asset
+  there each time, for the same reason.
+- **`REPOSITORY_BASE_URL` is required.** A `.env` from before this integration lacks it and the
+  backend will not start; copy it from `.env.example`.
 - **The Repository holds very little today**: two images from Europeana ("The Milkmaid",
   "Radiomottagare") and one 3D model from ECCCH ("Ink Bottle"). A search for "ink bottle" returns
   the 3D model, so it shows only when the picker accepts the `3d` kind; with images only, use

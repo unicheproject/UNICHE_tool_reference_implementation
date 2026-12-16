@@ -5,6 +5,9 @@
 //                  change them, so the controls are offered only when project.canManage is true.
 //   description    lives in this tool. Anyone who can open the project may change it.
 //   assets         live in this tool. Anyone who can open the project may add and remove them.
+//                  An asset comes from the user's computer or from the UNICHE Repository, and one
+//                  that came from the computer can be exported there. All of that happens in
+//                  popups; the page itself only shows the list and two icons per asset.
 //   publication    lives in this tool. Managers and admins only.
 //
 // Hiding a control is a courtesy. The backend checks every request again, and a refusal shows up
@@ -13,7 +16,20 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import AuthedImage from '../components/AuthedImage.vue'
 import ErrorNotice from '../components/ErrorNotice.vue'
-import { ACCEPTED_IMAGES, assetContentPath, listAssets, removeAsset, uploadAsset, type Asset } from '../api/assets'
+import AddAssetDialog from '../components/AddAssetDialog.vue'
+import {
+  ACCEPTED_IMAGES,
+  assetPreviewPath,
+  listAssetKinds,
+  listAssets,
+  removeAsset,
+  type Asset,
+  type AssetKind,
+} from '../api/assets'
+import { webLink } from '../platform/repository/api'
+import { LICENSES, labelOf, sourceLabel } from '../platform/repository/options'
+import RepositoryExportDialog from '../platform/repository/RepositoryExportDialog.vue'
+import RepositoryInfoDialog from '../platform/repository/RepositoryInfoDialog.vue'
 import { getOrganisation, type Organisation } from '../api/organisations'
 import {
   describeProject,
@@ -33,6 +49,7 @@ const experienceUrl: string = import.meta.env.VITE_EXPERIENCE_URL
 const project = ref<Project | null>(null)
 const organisation = ref<Organisation | null>(null)
 const assets = ref<Asset[]>([])
+const kinds = ref<AssetKind[]>([])
 const loadError = ref<unknown>(null)
 // The last failed change, whatever it was; shown above the page content.
 const actionError = ref<unknown>(null)
@@ -46,9 +63,10 @@ async function load() {
   try {
     const loaded = await getProject(props.projectId)
     // The organisation is decoration (breadcrumb); the page works without it.
-    ;[organisation.value, assets.value] = await Promise.all([
+    ;[organisation.value, assets.value, kinds.value] = await Promise.all([
       getOrganisation(loaded.orgId).catch(() => null),
       listAssets(props.projectId),
+      listAssetKinds(),
     ])
     // Set last: the page appears once, complete, and never shows "no assets" while they load.
     title.value = loaded.name
@@ -138,15 +156,19 @@ function togglePublished() {
 
 // --- assets (tool) ---
 
-function addAssets(event: Event) {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = ''
-  return change(async () => {
-    // One after the other: a refusal (wrong type, limit reached) stops the rest and is shown.
-    for (const file of files) {
-      assets.value.push(await uploadAsset(props.projectId, file))
-    }
+// Which popup is open, and for which asset. One at a time.
+const adding = ref(false)
+const showingInfo = ref<Asset | null>(null)
+const exporting = ref<Asset | null>(null)
+
+const kindOf = (asset: Asset) => kinds.value.find((k) => k.name === asset.kind)
+
+/** After a popup added, imported or exported something: close it and show the list as it is now. */
+async function assetsChanged() {
+  adding.value = false
+  exporting.value = null
+  await change(async () => {
+    assets.value = await listAssets(props.projectId)
   })
 }
 
@@ -250,21 +272,83 @@ function deleteAsset(asset: Asset) {
     <section>
       <div class="section-head">
         <h2>Assets</h2>
-        <label v-if="canEdit" class="button">
-          Upload images
-          <input type="file" multiple :accept="ACCEPTED_IMAGES" :disabled="busy" data-testid="asset-input" @change="addAssets" />
-        </label>
+        <button v-if="canEdit" type="button" :disabled="busy" data-testid="asset-add" @click="adding = true">Upload asset</button>
       </div>
       <p v-if="assets.length === 0" class="empty" data-testid="no-assets">No assets yet.</p>
       <ul v-else class="assets" data-testid="assets">
-        <li v-for="asset in assets" :key="asset.id">
-          <AuthedImage :path="assetContentPath(project.id, asset.id)" :alt="asset.filename" />
-          <span class="filename" :title="asset.filename">{{ asset.filename }}</span>
-          <button v-if="canEdit" type="button" :disabled="busy" data-testid="asset-remove" @click="deleteAsset(asset)">
-            Remove
-          </button>
+        <li v-for="asset in assets" :key="asset.id" :data-kind="asset.kind" :data-linked="asset.repository ? asset.repository.direction : 'no'">
+          <AuthedImage :path="assetPreviewPath(project.id, asset)" :alt="asset.filename" />
+          <span class="filename" :title="asset.filename">
+            <span v-if="asset.kind !== 'image'" class="badge muted">{{ kindOf(asset)?.label ?? asset.kind }}</span>
+            {{ asset.filename }}
+          </span>
+          <!-- Attribution travels with a copy: shown here as it is in the public view. -->
+          <span v-if="asset.repository" class="attribution" data-testid="asset-attribution">
+            <template v-if="asset.repository.attribution.creators">{{ asset.repository.attribution.creators }} · </template>
+            <a v-if="webLink(asset.repository.attribution.license)" :href="webLink(asset.repository.attribution.license)!" target="_blank" rel="noopener">{{ labelOf(LICENSES, asset.repository.attribution.license) }}</a>
+            <template v-else>{{ sourceLabel(asset.repository.attribution.source) }}</template>
+          </span>
+          <div class="asset-actions">
+            <!-- Linked to the Repository: its details. Not linked: the way to put it there. -->
+            <button
+              v-if="asset.repository"
+              type="button"
+              class="icon-button"
+              title="Repository info"
+              aria-label="Repository info"
+              data-testid="asset-repository-info"
+              @click="showingInfo = asset"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>
+            </button>
+            <button
+              v-else-if="canEdit"
+              type="button"
+              class="icon-button"
+              title="Export to UNICHE Repository"
+              aria-label="Export to UNICHE Repository"
+              data-testid="asset-export"
+              :disabled="busy"
+              @click="exporting = asset"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" /></svg>
+            </button>
+            <button
+              v-if="canEdit"
+              type="button"
+              :disabled="busy"
+              :title="asset.repository ? 'Removes the copy from this project. The asset at the UNICHE Repository is not deleted.' : undefined"
+              data-testid="asset-remove"
+              @click="deleteAsset(asset)"
+            >
+              Remove
+            </button>
+          </div>
         </li>
       </ul>
     </section>
+
+    <!-- Popups. Each is created when opened and removed when closed, so it always starts fresh. -->
+    <AddAssetDialog v-if="adding" :project-id="project.id" :kinds="kinds" @close="adding = false" @added="assetsChanged" />
+    <RepositoryInfoDialog
+      v-if="showingInfo && showingInfo.repository"
+      :project-id="project.id"
+      :asset-id="showingInfo.id"
+      :preview-path="assetPreviewPath(project.id, showingInfo)"
+      :name="showingInfo.filename"
+      :link="showingInfo.repository"
+      @close="showingInfo = null"
+    />
+    <RepositoryExportDialog
+      v-if="exporting"
+      :project-id="project.id"
+      :asset-id="exporting.id"
+      :preview-path="assetPreviewPath(project.id, exporting)"
+      :name="exporting.filename"
+      :repository-type="kindOf(exporting)?.repositoryType ?? exporting.kind"
+      :type-label="kindOf(exporting)?.label ?? exporting.kind"
+      @close="exporting = null"
+      @exported="assetsChanged"
+    />
   </template>
 </template>

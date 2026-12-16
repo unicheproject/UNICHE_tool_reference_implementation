@@ -11,7 +11,7 @@ and how this reference implementation meets it.
 |---|---|---|
 | [`idp_integration/`](./idp_integration/README.md) | Sign-in and token validation against the UNICHE IdP (Keycloak, OIDC) | implemented |
 | [`catalogue_integration/`](./catalogue_integration/README.md) | Authorization and projects through the UNICHE Catalogue | implemented (phase 1) |
-| [`repository_integration/`](./repository_integration/README.md) | Importing assets from and exporting assets to the UNICHE Repository, with provenance | design, not implemented |
+| [`repository_integration/`](./repository_integration/README.md) | Importing assets from and exporting assets to the UNICHE Repository, with provenance | implemented (editing a Repository asset is a design) |
 
 The services' own API references are online:
 

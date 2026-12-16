@@ -68,6 +68,11 @@ check "a project needs a token" "$(api -w '%{http_code}' "${base}/api/v1/project
 check "an upload without a token answers 401" "$(api -w '%{http_code}' -X POST -F 'file=@/dev/null' "${base}/api/v1/projects/${some_id}/assets")" "401"
 check "published projects are listed without a token" "$(api -w '%{http_code}' "${base}/api/v1/public/projects")" "200"
 check "an unpublished project is not found publicly" "$(api -w '%{http_code}' "${base}/api/v1/public/projects/${some_id}")" "404"
+check "a Repository search needs a token" "$(api -w '%{http_code}' "${base}/api/v1/projects/${some_id}/repository/assets?q=x")" "401"
+check "the asset kinds need a token" "$(api -w '%{http_code}' "${base}/api/v1/asset-kinds")" "401"
+# Without a token the Repository answers 401: that is "reachable", and nothing is sent to it.
+status="$(curl -s -m 10 -o /dev/null -w '%{http_code}' "${REPOSITORY_BASE_URL}/assets?limit=1")"
+check "the Repository is reachable at REPOSITORY_BASE_URL" "$status" "401"
 status="$(curl -s -m 10 -o /dev/null -w '%{http_code}' "${CATALOGUE_BASE_URL}/v3/api-docs")"
 check "the Catalogue is reachable at CATALOGUE_BASE_URL" "$status" "200"
 

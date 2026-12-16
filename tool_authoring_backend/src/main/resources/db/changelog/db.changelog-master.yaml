@@ -4,3 +4,6 @@ databaseChangeLog:
   - include:
       file: 001-projects-and-assets.yaml
       relativeToChangelogFile: true
+  - include:
+      file: 002-asset-kinds-and-provenance.yaml
+      relativeToChangelogFile: true

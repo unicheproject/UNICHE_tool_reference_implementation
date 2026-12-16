@@ -1,0 +1,42 @@
+databaseChangeLog:
+  # Assets become more than uploaded images: they have a kind (image, 3d), some have a thumbnail,
+  # and some are linked to an asset at the UNICHE Repository. See docs/repository_integration/provenance.md.
+  - changeSet:
+      id: 002-asset-kinds-and-provenance
+      author: uniche
+      changes:
+        - addColumn:
+            tableName: project_asset
+            columns:
+              # Existing rows are images.
+              - column: { name: kind, type: varchar(32), defaultValue: image, constraints: { nullable: false } }
+              # The preview image of a kind that cannot be shown as it is (a 3D model).
+              - column: { name: thumbnail_storage_key, type: varchar(200) }
+              - column: { name: thumbnail_content_type, type: varchar(100) }
+              - column: { name: thumbnail_size_bytes, type: bigint }
+              # The link to the Repository. All null for an asset that was never imported or exported.
+              - column: { name: repository_asset_id, type: varchar(64) }
+              - column: { name: repository_version_id, type: varchar(64) }
+              - column: { name: repository_file_id, type: varchar(64) }
+              - column: { name: repository_sha256, type: varchar(64) }
+              # imported | exported
+              - column: { name: repository_link, type: varchar(16) }
+              - column: { name: repository_linked_at, type: timestamptz }
+              - column: { name: repository_linked_by, type: varchar(64) }
+              # Set when an export starts and kept: a retry reuses it and cannot create a duplicate.
+              - column: { name: export_idempotency_key, type: uuid }
+              # Attribution snapshot: shown with the asset, also in the public view, without a call.
+              - column: { name: source, type: varchar(32) }
+              - column: { name: source_title, type: varchar(500) }
+              - column: { name: source_creators, type: varchar(1000) }
+              - column: { name: source_license, type: varchar(500) }
+              - column: { name: source_url, type: varchar(1000) }
+        # One copy of a Repository asset per project. Rows without a link are not affected: a
+        # unique index treats nulls as distinct.
+        - createIndex:
+            tableName: project_asset
+            indexName: ux_project_asset_repository_asset
+            unique: true
+            columns:
+              - column: { name: project_id }
+              - column: { name: repository_asset_id }

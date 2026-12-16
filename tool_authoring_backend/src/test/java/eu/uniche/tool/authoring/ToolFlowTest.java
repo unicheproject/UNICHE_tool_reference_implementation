@@ -39,8 +39,9 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The whole backend against stand-ins for its two platform services: {@link TestIdp} signs the
- * tokens and {@link StubCatalogue} answers as the Catalogue would for each user. The database is the
+ * The whole backend against stand-ins for its platform services: {@link TestIdp} signs the tokens,
+ * {@link StubCatalogue} answers as the Catalogue would for each user, and {@link StubRepository} as
+ * the Repository. The database is the
  * real PostgreSQL, in a schema created for this run and dropped afterwards, so the test needs the
  * {@code DB_*} variables the backend container has ({@code make backend-test}) and is skipped
  * without them.
@@ -71,6 +72,13 @@ class ToolFlowTest {
 
 	private static final StubCatalogue catalogue = new StubCatalogue();
 
+	private static final StubRepository repository = new StubRepository();
+
+	/** What the validator accepts as a binary glTF model: the magic word and some bytes. */
+	private static final byte[] GLB = { 'g', 'l', 'T', 'F', 2, 0, 0, 0, 7, 7, 7, 7 };
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+
 	@TempDir
 	static Path storageDir;
 
@@ -85,6 +93,7 @@ class ToolFlowTest {
 		registry.add("spring.security.oauth2.resourceserver.jwt.audiences", () -> TestIdp.AUDIENCE);
 		registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", idp::jwkSetUri);
 		registry.add("app.catalogue.base-url", catalogue::baseUrl);
+		registry.add("app.repository.base-url", repository::baseUrl);
 		registry.add("app.tool.slug", () -> TOOL);
 		registry.add("app.storage.dir", () -> storageDir.toString());
 		registry.add("app.assets.max-per-project", () -> 2);
@@ -127,6 +136,7 @@ class ToolFlowTest {
 		jdbc.sql("DELETE FROM project_asset").update();
 		jdbc.sql("DELETE FROM project").update();
 		catalogue.reset();
+		repository.reset();
 		museum = catalogue.organisation("Test Museum", PNG);
 		otherOrg = catalogue.organisation("Other Org", null);
 		tour = catalogue.project(museum, "Roman Tour", TOOL);
@@ -481,6 +491,431 @@ class ToolFlowTest {
 			.file(new MockMultipartFile("file", "a.png", "image/png", PNG))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TOO_MANY_ASSETS"));
+	}
+
+	// --- asset kinds and the UNICHE Repository ---
+
+	private record Import(String repositoryAssetId) {
+	}
+
+	private static final String METADATA = """
+			{"identity": {"type": "%s", "title": [{"lang": "en", "value": "%s"}]},
+			 "rights": {"license": "http://creativecommons.org/publicdomain/zero/1.0/"}}""";
+
+	private static MockHttpServletRequestBuilder exportRequest(String subject, UUID projectId, String assetId,
+			String type, String title, String visibility) {
+		String body = "{\"metadata\": " + METADATA.formatted(type, title) + ", \"visibility\": \"" + visibility + "\"}";
+		return as(subject, post("/api/v1/projects/{id}/assets/{asset}/export", projectId, assetId))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(body);
+	}
+
+	private String idOf(String json) {
+		return JSON.readTree(json).get("id").asString();
+	}
+
+	private String uploadPng(String subject) throws Exception {
+		return idOf(mvc
+			.perform(as(subject, multipart("/api/v1/projects/{id}/assets", tour.id)
+				.file(new MockMultipartFile("file", "own.png", "image/png", PNG))))
+			.andExpect(status().isCreated())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+	}
+
+	private String importAsset(String subject, String repositoryAssetId) throws Exception {
+		return idOf(mvc
+			.perform(json(as(subject, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(repositoryAssetId)))
+			.andExpect(status().isCreated())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+	}
+
+	@Test
+	void theKindsOfAssetAreServedToTheFrontend() throws Exception {
+		mvc.perform(as(CURATOR, get("/api/v1/asset-kinds")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$", hasSize(2)))
+			.andExpect(jsonPath("$[0].name").value("image"))
+			.andExpect(jsonPath("$[0].requiresThumbnail").value(false))
+			.andExpect(jsonPath("$[1].name").value("3d"))
+			.andExpect(jsonPath("$[1].repositoryType").value("3d"))
+			.andExpect(jsonPath("$[1].requiresThumbnail").value(true));
+		mvc.perform(get("/api/v1/asset-kinds")).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void a3dModelIsUploadedOnlyWithAThumbnail() throws Exception {
+		mvc.perform(as(CURATOR, multipart("/api/v1/projects/{id}/assets", tour.id)
+			.file(new MockMultipartFile("file", "bottle.glb", "model/gltf-binary", GLB))
+			.param("kind", "3d")))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("THUMBNAIL_REQUIRED"));
+		// A model is not an image, and an image is not a model, whatever the names say.
+		mvc.perform(as(CURATOR, multipart("/api/v1/projects/{id}/assets", tour.id)
+			.file(new MockMultipartFile("file", "bottle.png", "image/png", GLB))))
+			.andExpect(status().isUnsupportedMediaType());
+		mvc.perform(as(CURATOR, multipart("/api/v1/projects/{id}/assets", tour.id)
+			.file(new MockMultipartFile("file", "bottle.glb", "model/gltf-binary", PNG))
+			.file(new MockMultipartFile("thumbnail", "t.png", "image/png", PNG))
+			.param("kind", "3d")))
+			.andExpect(status().isUnsupportedMediaType());
+		mvc.perform(as(CURATOR, multipart("/api/v1/projects/{id}/assets", tour.id)
+			.file(new MockMultipartFile("file", "bottle.glb", "model/gltf-binary", GLB))
+			.file(new MockMultipartFile("thumbnail", "t.png", "image/png", GLB))
+			.param("kind", "3d")))
+			.andExpect(status().isUnsupportedMediaType());
+
+		String id = idOf(mvc
+			.perform(as(CURATOR, multipart("/api/v1/projects/{id}/assets", tour.id)
+				.file(new MockMultipartFile("file", "bottle.glb", "application/octet-stream", GLB))
+				.file(new MockMultipartFile("thumbnail", "t.png", "image/png", OTHER_PNG))
+				.param("kind", "3d")))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.kind").value("3d"))
+			.andExpect(jsonPath("$.contentType").value("model/gltf-binary"))
+			.andExpect(jsonPath("$.hasThumbnail").value(true))
+			.andExpect(jsonPath("$.repository").doesNotExist())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/content", tour.id, id)))
+			.andExpect(content().bytes(GLB));
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/thumbnail", tour.id, id)))
+			.andExpect(content().contentType("image/png"))
+			.andExpect(content().bytes(OTHER_PNG));
+		publishTour();
+		mvc.perform(get("/api/v1/public/projects/{id}", tour.id))
+			.andExpect(jsonPath("$.assets[0].kind").value("3d"))
+			.andExpect(jsonPath("$.assets[0].hasThumbnail").value(true));
+		mvc.perform(get("/api/v1/public/projects/{id}/assets/{asset}/thumbnail", tour.id, id))
+			.andExpect(content().bytes(OTHER_PNG));
+
+		mvc.perform(as(CURATOR, delete("/api/v1/projects/{id}/assets/{asset}", tour.id, id)))
+			.andExpect(status().isNoContent());
+		assertThat(storageDir.resolve("projects").resolve(tour.id.toString()).toFile().list()).isEmpty();
+	}
+
+	@Test
+	void searchAsksTheRepositoryAsTheUserAndAnswersOnlyWhatTheListNeeds() throws Exception {
+		StubRepository.StoredAsset milkmaid = repository.asset("image", "The Milkmaid", "image/jpeg", PNG, OTHER_PNG);
+		repository.asset("3d", "Milk Bottle", "model/gltf-binary", GLB, PNG);
+		String token = tokenOf(CURATOR);
+
+		String answer = mvc
+			.perform(get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", " milk ")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+			.andExpect(status().isOk())
+			// Images only, unless another kind is asked for.
+			.andExpect(jsonPath("$.items", hasSize(1)))
+			.andExpect(jsonPath("$.items[0].id").value(milkmaid.id))
+			// English wins among the titles.
+			.andExpect(jsonPath("$.items[0].title").value("The Milkmaid"))
+			.andExpect(jsonPath("$.items[0].creators").value("Ada Painter; B. Sculptor"))
+			.andExpect(jsonPath("$.items[0].license").value("http://creativecommons.org/licenses/by/4.0/"))
+			.andExpect(jsonPath("$.items[0].source").value("europeana"))
+			.andExpect(jsonPath("$.items[0].hasPreview").value(true))
+			.andExpect(jsonPath("$.items[0].blocked").doesNotExist())
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+		assertThat(answer).doesNotContain("RAW-SOURCE-MARKER").doesNotContain("evil.invalid");
+		assertThat(repository.authorizationHeaders).containsOnly("Bearer " + token);
+
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "milk").param("kind", "3d")))
+			.andExpect(jsonPath("$.items", hasSize(1)))
+			.andExpect(jsonPath("$.items[0].title").value("Milk Bottle"))
+			.andExpect(jsonPath("$.items[0].type").value("3d"));
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "nothing like it")))
+			.andExpect(jsonPath("$.items", hasSize(0)));
+
+		// The preview is the thumbnail, fetched by this backend.
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets/{asset}/preview", tour.id, milkmaid.id)))
+			.andExpect(status().isOk())
+			.andExpect(content().contentType("image/png"))
+			.andExpect(content().bytes(OTHER_PNG));
+
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "  ")))
+			.andExpect(status().isBadRequest());
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "milk").param("kind", "video")))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("UNKNOWN_KIND"));
+		// No project, no search: the tool is not a way into the Repository.
+		int calls = repository.requestCount();
+		mvc.perform(as(STRANGER, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "milk")))
+			.andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "milk"))
+			.andExpect(status().isUnauthorized());
+		assertThat(repository.requestCount()).isEqualTo(calls);
+	}
+
+	@Test
+	void importCopiesTheFileAndRecordsWhereItCameFrom() throws Exception {
+		StubRepository.StoredAsset milkmaid = repository.asset("image", "The Milkmaid", "image/png", PNG, OTHER_PNG);
+
+		String created = mvc
+			.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(milkmaid.id)))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.kind").value("image"))
+			.andExpect(jsonPath("$.filename").value("The Milkmaid.png"))
+			.andExpect(jsonPath("$.repository.assetId").value(milkmaid.id))
+			.andExpect(jsonPath("$.repository.direction").value("imported"))
+			.andExpect(jsonPath("$.repository.linkedByYou").value(true))
+			.andExpect(jsonPath("$.repository.attribution.title").value("The Milkmaid"))
+			.andExpect(jsonPath("$.repository.attribution.creators").value("Ada Painter; B. Sculptor"))
+			.andExpect(jsonPath("$.repository.attribution.license").value("http://creativecommons.org/licenses/by/4.0/"))
+			.andExpect(jsonPath("$.repository.attribution.source").value("europeana"))
+			.andExpect(jsonPath("$.repository.attribution.url").value(milkmaid.externalUrl))
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+		String assetId = idOf(created);
+
+		// A local copy: served from the tool's storage, with the identity of what was copied.
+		mvc.perform(as(MANAGER, get("/api/v1/projects/{id}/assets/{asset}/content", tour.id, assetId)))
+			.andExpect(content().bytes(PNG));
+		assertThat(Files.exists(storageDir.resolve("projects").resolve(tour.id.toString()).resolve(assetId))).isTrue();
+		assertThat(jdbc.sql("SELECT repository_version_id || '/' || repository_file_id || '/' || repository_sha256 || '/' || repository_linked_by FROM project_asset WHERE id = ?")
+			.param(UUID.fromString(assetId))
+			.query(String.class)
+			.single()).isEqualTo(milkmaid.versionId + "/" + milkmaid.file("primary").id + "/"
+					+ eu.uniche.tool.authoring.common.Sha256.hex(PNG) + "/" + CURATOR);
+		// Somebody else sees the link, but not as their own.
+		mvc.perform(as(MANAGER, get("/api/v1/projects/{id}/assets", tour.id)))
+			.andExpect(jsonPath("$[0].repository.linkedByYou").value(false));
+
+		// Once per project.
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "milkmaid")))
+			.andExpect(jsonPath("$.items[0].blocked").value("Already in this project."));
+		mvc.perform(json(as(MANAGER, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(milkmaid.id)))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("ALREADY_IMPORTED"));
+
+		// The public view shows the attribution from the tool's own copy of it.
+		publishTour();
+		int calls = repository.requestCount();
+		mvc.perform(get("/api/v1/public/projects/{id}", tour.id))
+			.andExpect(jsonPath("$.assets[0].attribution.title").value("The Milkmaid"))
+			.andExpect(jsonPath("$.assets[0].attribution.license").value("http://creativecommons.org/licenses/by/4.0/"));
+		mvc.perform(get("/api/v1/public/projects/{id}/assets/{asset}/content", tour.id, assetId))
+			.andExpect(content().bytes(PNG));
+
+		// Removing the copy is local: the Repository is not even asked, and keeps its asset.
+		mvc.perform(as(CURATOR, delete("/api/v1/projects/{id}/assets/{asset}", tour.id, assetId)))
+			.andExpect(status().isNoContent());
+		assertThat(repository.requestCount()).as("no Repository call from public routes or delete").isEqualTo(calls);
+		assertThat(repository.assets).containsKey(milkmaid.id);
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id))).andExpect(jsonPath("$", hasSize(0)));
+	}
+
+	@Test
+	void importingA3dModelBringsItsThumbnail() throws Exception {
+		StubRepository.StoredAsset bottle = repository.asset("3d", "Ink Bottle", "model/gltf-binary", GLB, OTHER_PNG);
+		StubRepository.StoredAsset bare = repository.asset("3d", "Bare Model", "model/gltf-binary", GLB, null);
+
+		String assetId = importAsset(CURATOR, bottle.id);
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id)))
+			.andExpect(jsonPath("$[0].kind").value("3d"))
+			.andExpect(jsonPath("$[0].filename").value("Ink Bottle.glb"))
+			.andExpect(jsonPath("$[0].hasThumbnail").value(true));
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/content", tour.id, assetId)))
+			.andExpect(content().bytes(GLB));
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/thumbnail", tour.id, assetId)))
+			.andExpect(content().bytes(OTHER_PNG));
+
+		// Without a thumbnail at the Repository there is nothing to show; the tool makes none up.
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "bare").param("kind", "3d")))
+			.andExpect(jsonPath("$.items[0].blocked").value("It has no thumbnail image."));
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(bare.id)))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.code").value("NOT_IMPORTABLE"));
+	}
+
+	@Test
+	void anImportThatCannotBeTrustedStoresNothing() throws Exception {
+		StubRepository.StoredAsset milkmaid = repository.asset("image", "The Milkmaid", "image/png", PNG, null);
+		StubRepository.StoredAsset huge = repository.asset("image", "Huge", "image/png", PNG, null);
+		huge.file("primary").declaredSize = 999_999_999L;
+		StubRepository.StoredAsset disguised = repository.asset("image", "Disguised", "image/png",
+				"<svg onload=alert(1)>".getBytes(), null);
+		StubRepository.StoredAsset video = repository.asset("video", "A Film", "video/mp4", PNG, null);
+
+		// Bytes that do not match the checksum the Repository declared.
+		repository.corruptDownloads = true;
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(milkmaid.id)))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("REPOSITORY_UNAVAILABLE"));
+		repository.corruptDownloads = false;
+
+		// Too large by the Repository's own account: refused before a byte is downloaded.
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(huge.id)))
+			.andExpect(status().isUnprocessableContent());
+		// Declared as an image, but the bytes say otherwise.
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(disguised.id)))
+			.andExpect(status().isUnsupportedMediaType());
+		// A type the tool has no kind for.
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(video.id)))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.code").value("UNSUPPORTED_KIND"));
+		// Unknown at the Repository, or an id that is no id.
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)),
+				new Import(UUID.randomUUID().toString())))
+			.andExpect(status().isNotFound());
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import("../../admin")))
+			.andExpect(status().isNotFound());
+		// The Repository is down: that is a 503, and never "nothing found".
+		repository.failWith = 500;
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(milkmaid.id)))
+			.andExpect(status().isServiceUnavailable());
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "milk")))
+			.andExpect(status().isServiceUnavailable());
+		// A refused token at the Repository is a platform problem too, not a reason to sign in again.
+		repository.failWith = 401;
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "milk")))
+			.andExpect(status().isServiceUnavailable());
+		repository.failWith = 0;
+
+		// The project itself never needed the Repository, and nothing was stored.
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id))).andExpect(jsonPath("$", hasSize(0)));
+		assertThat(storageDir.resolve("projects").resolve(tour.id.toString()).toFile().list()).isNullOrEmpty();
+	}
+
+	@Test
+	void theRepositoryInfoIsReadLiveAndSurvivesTheAssetDisappearing() throws Exception {
+		StubRepository.StoredAsset milkmaid = repository.asset("image", "The Milkmaid", "image/png", PNG, null);
+		String imported = importAsset(CURATOR, milkmaid.id);
+		String own = uploadPng(CURATOR);
+
+		String info = mvc.perform(as(MANAGER, get("/api/v1/projects/{id}/assets/{asset}/repository", tour.id, imported)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.available").value(true))
+			.andExpect(jsonPath("$.assetId").value(milkmaid.id))
+			.andExpect(jsonPath("$.source").value("europeana"))
+			.andExpect(jsonPath("$.readOnly").value(false))
+			.andExpect(jsonPath("$.ownedByYou").value(false))
+			.andExpect(jsonPath("$.newerVersion").value(false))
+			.andExpect(jsonPath("$.externalIds[0].url").value(milkmaid.externalUrl))
+			// The metadata is passed on whole, every language of it.
+			.andExpect(jsonPath("$.metadata.identity.title", hasSize(2)))
+			.andExpect(jsonPath("$.metadata.rights.license").value("http://creativecommons.org/licenses/by/4.0/"))
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+		assertThat(info).doesNotContain("RAW-SOURCE-MARKER");
+
+		// The Repository moves on; the copy stays what it was and the tool says so.
+		milkmaid.versionId = UUID.randomUUID().toString();
+		milkmaid.ownerId = CURATOR;
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/repository", tour.id, imported)))
+			.andExpect(jsonPath("$.newerVersion").value(true))
+			.andExpect(jsonPath("$.ownedByYou").value(true));
+
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/repository", tour.id, own)))
+			.andExpect(status().isNotFound());
+		mvc.perform(as(STRANGER, get("/api/v1/projects/{id}/assets/{asset}/repository", tour.id, imported)))
+			.andExpect(status().isNotFound());
+
+		repository.failWith = 503;
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/repository", tour.id, imported)))
+			.andExpect(status().isServiceUnavailable());
+		repository.failWith = 0;
+
+		// Deleted at the Repository: the copy and its attribution remain.
+		repository.assets.remove(milkmaid.id);
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/repository", tour.id, imported)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.available").value(false));
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/content", tour.id, imported)))
+			.andExpect(content().bytes(PNG));
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id)))
+			.andExpect(jsonPath("$[0].repository.attribution.title").value("The Milkmaid"));
+	}
+
+	@Test
+	void exportCreatesTheAssetOnceAndLinksIt() throws Exception {
+		String assetId = uploadPng(CURATOR);
+		String token = tokenOf(CURATOR);
+
+		// What the tool checks itself, before the Repository is asked.
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", " ", "private")).andExpect(status().isBadRequest());
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "3d", "A title", "private")).andExpect(status().isBadRequest());
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", "A title", "secret")).andExpect(status().isBadRequest());
+		mvc.perform(exportRequest(STRANGER, tour.id, assetId, "image", "A title", "private")).andExpect(status().isNotFound());
+		assertThat(repository.requestCount()).isZero();
+
+		// The first attempt fails at the Repository. Nothing is linked.
+		repository.failWith = 502;
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", "Our Vase", "private"))
+			.andExpect(status().isServiceUnavailable());
+		repository.failWith = 0;
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id)))
+			.andExpect(jsonPath("$[0].repository").doesNotExist());
+
+		// The retry succeeds, with the same idempotency key and the user's token.
+		mvc.perform(post("/api/v1/projects/{id}/assets/{asset}/export", tour.id, assetId)
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"metadata\": " + METADATA.formatted("image", "Our Vase") + "}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.repository.direction").value("exported"))
+			.andExpect(jsonPath("$.repository.linkedByYou").value(true))
+			.andExpect(jsonPath("$.repository.attribution.title").value("Our Vase"))
+			.andExpect(jsonPath("$.repository.attribution.source").value("local"));
+		assertThat(repository.idempotencyKeys).hasSize(2);
+		assertThat(repository.idempotencyKeys.get(0)).isNotBlank().isEqualTo(repository.idempotencyKeys.get(1));
+		assertThat(repository.authorizationHeaders).contains("Bearer " + token);
+		assertThat(repository.assets).hasSize(1);
+		StubRepository.StoredAsset exported = repository.assets.values().iterator().next();
+		assertThat(exported.file("primary").bytes).isEqualTo(PNG);
+		assertThat(exported.file("primary").mediaType).isEqualTo("image/png");
+		// Private unless the user chose otherwise.
+		assertThat(exported.visibility).isEqualTo("private");
+
+		// It is linked now: no second export, and the info popup has something to show.
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", "Our Vase", "private"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("ALREADY_LINKED"));
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets/{asset}/repository", tour.id, assetId)))
+			.andExpect(jsonPath("$.available").value(true))
+			.andExpect(jsonPath("$.metadata.identity.title[0].value").value("Our Vase"));
+
+		// Removing the project's copy leaves the exported asset where it is.
+		mvc.perform(as(CURATOR, delete("/api/v1/projects/{id}/assets/{asset}", tour.id, assetId)))
+			.andExpect(status().isNoContent());
+		assertThat(repository.assets).hasSize(1);
+	}
+
+	@Test
+	void exportingA3dModelSendsItsThumbnailAndResumesWhenThatFails() throws Exception {
+		String assetId = idOf(mvc
+			.perform(as(CURATOR, multipart("/api/v1/projects/{id}/assets", tour.id)
+				.file(new MockMultipartFile("file", "bottle.glb", "model/gltf-binary", GLB))
+				.file(new MockMultipartFile("thumbnail", "t.png", "image/png", OTHER_PNG))
+				.param("kind", "3d")))
+			.andExpect(status().isCreated())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+
+		// The model arrives, the thumbnail does not: the asset is not linked yet.
+		repository.failFileUploadsWith = 500;
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "3d", "Our Bottle", "public"))
+			.andExpect(status().isServiceUnavailable());
+		repository.failFileUploadsWith = 0;
+		assertThat(repository.assets).hasSize(1);
+
+		// The retry finds the asset it already made and only completes it.
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "3d", "Our Bottle", "public"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.repository.direction").value("exported"));
+		assertThat(repository.assets).hasSize(1);
+		StubRepository.StoredAsset exported = repository.assets.values().iterator().next();
+		assertThat(exported.visibility).isEqualTo("public");
+		assertThat(exported.file("primary").bytes).isEqualTo(GLB);
+		assertThat(exported.files.stream().filter(f -> f.role.equals("thumbnail") && f.bytes != null).map(f -> f.bytes))
+			.containsExactly(OTHER_PNG);
 	}
 
 }

@@ -361,3 +361,291 @@ dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* --- Popups (components/ModalDialog.vue) --- */
+
+.modal {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: Canvas;
+  color: inherit;
+}
+
+.modal.wide {
+  width: min(62rem, calc(100vw - 2rem));
+}
+
+/* Only an open dialog is laid out; a closed one must stay display: none. */
+.modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.modal::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.modal-head,
+.modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+}
+
+.modal-head {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-head h2 {
+  margin: 0;
+}
+
+.modal-foot {
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+}
+
+.modal-body {
+  padding: 1rem;
+  overflow-y: auto;
+}
+
+/* Asset on the left, details or form on the right; one column on a narrow screen. */
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.split-image {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: 0.3rem;
+  background: var(--soft);
+}
+
+@media (max-width: 44rem) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+
+  .split-image {
+    position: static;
+    max-height: 30vh;
+  }
+}
+
+.icon-button {
+  display: inline-flex;
+  padding: 0.3rem;
+  line-height: 0;
+}
+
+.icon-button svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.link-button {
+  padding: 0.2rem 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+}
+
+.choices {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.choice-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.9rem 1rem;
+  text-align: left;
+}
+
+label.choice {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+/* --- Forms inside popups --- */
+
+input[type='search'],
+input[type='url'],
+input[type='number'],
+select {
+  box-sizing: border-box;
+  padding: 0.45rem 0.6rem;
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+  background: Canvas;
+  color: inherit;
+}
+
+fieldset {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+}
+
+legend {
+  padding: 0 0.4rem;
+  font-weight: 600;
+}
+
+.field-label {
+  display: block;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.field-label small {
+  opacity: 0.7;
+}
+
+.modal label {
+  margin-top: 0.75rem;
+}
+
+.modal label input[type='file'],
+.modal label select,
+.modal label input[type='text'],
+.modal label textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+.repeat-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin-bottom: 0.4rem;
+}
+
+.repeat-fields {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.repeat-fields > * {
+  flex: 1 1 9rem;
+  min-width: 0;
+  width: auto;
+}
+
+.repeat-fields > select {
+  flex: 0 1 9rem;
+}
+
+.repeat-fields > textarea {
+  flex-basis: 100%;
+}
+
+/* --- Search in the Repository --- */
+
+.search-bar {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.search-bar input {
+  flex: 1;
+  min-width: 0;
+}
+
+.results {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.results li {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.results img,
+.results .image-missing,
+.results .image-loading {
+  width: 5rem;
+  height: 5rem;
+  object-fit: cover;
+  border-radius: 0.3rem;
+  background: var(--soft);
+}
+
+.result-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  overflow-wrap: anywhere;
+}
+
+/* --- Metadata, read-only --- */
+
+dl.metadata {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  gap: 0.4rem 1rem;
+  margin: 1rem 0;
+}
+
+dl.metadata dt {
+  font-weight: 600;
+}
+
+dl.metadata dt small {
+  display: block;
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+dl.metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* --- Asset cards --- */
+
+.asset-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.attribution {
+  font-size: 0.8rem;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+
+.badge + .badge {
+  margin-left: 0.3rem;
+}

@@ -35,7 +35,7 @@ author's own token. Details: [docs/catalogue_integration](./docs/catalogue_integ
 ## What the tool does
 
 A project in this template is deliberately simple: a title, an image, a long description and a
-set of uploaded images.
+set of assets (images and 3D models), uploaded or imported from the UNICHE Repository.
 
 - **Authoring**: choose an organisation → see its projects and create one → edit a project
   (title, image, description, assets) and publish it. Managers of an organisation create, rename,
@@ -44,7 +44,9 @@ set of uploaded images.
 - **Experience**: anyone sees the published projects.
 
 Organisations, projects, titles and project images live in the Catalogue; descriptions, assets and
-the published flag live in this tool.
+the published flag live in this tool. An asset can be imported from the UNICHE Repository or
+exported to it; the tool keeps its own copy and records where it came from
+([docs/repository_integration](./docs/repository_integration/README.md)).
 
 To build the same thing in another stack, read [docs/architecture.md](./docs/architecture.md).
 

@@ -29,6 +29,12 @@ function readEnv(file) {
 }
 
 const env = { ...readEnv('.env'), ...readEnv('.env.e2e.local') }
+// Two switches may also come from the command line, for a single run:
+//   E2E_REPOSITORY_EXPORT=1    also export to the live Repository (leaves an asset there)
+//   E2E_SCREENSHOT_DIR=<dir>   save a picture of each popup, to look at the layout
+for (const name of ['E2E_REPOSITORY_EXPORT', 'E2E_SCREENSHOT_DIR']) {
+  if (process.env[name]) env[name] = process.env[name]
+}
 for (const name of ['E2E_ADMIN_USER', 'E2E_ADMIN_PASSWORD', 'E2E_CURATOR_USER', 'E2E_CURATOR_PASSWORD', 'E2E_ORGANISATION']) {
   if (!env[name]) throw new Error(`${name} is not set in .env.e2e.local`)
 }
@@ -113,6 +119,37 @@ async function upload(page, testId, files, path) {
   await page.getByTestId(testId).setInputFiles(files)
   return answered
 }
+
+/** Adds assets through the "Upload asset" popup, from the computer, and waits for the popup to close. */
+async function uploadFromComputer(page, files, { kind, thumbnail } = {}) {
+  await page.getByTestId('asset-add').click()
+  await page.getByTestId('add-from-computer').click()
+  if (kind) await page.getByTestId('asset-kind').selectOption(kind)
+  await page.getByTestId('asset-input').setInputFiles(files)
+  if (thumbnail) await page.getByTestId('asset-thumbnail-input').setInputFiles(thumbnail)
+  await page.getByTestId('asset-upload-submit').click()
+  await page.getByTestId('modal').waitFor({ state: 'detached' })
+}
+
+/** Opens the "Upload asset" popup on its Repository search and runs one search. */
+async function searchRepository(page, query, kind) {
+  if ((await count(page, 'modal')) === 0) {
+    await page.getByTestId('asset-add').click()
+    await page.getByTestId('add-from-repository').click()
+  }
+  if (kind) await page.getByTestId('repository-kind').selectOption(kind)
+  await page.getByTestId('repository-query').fill(query)
+  const answered = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/repository/assets'))
+  await page.getByTestId('repository-search').click()
+  await answered
+  await page.locator('[data-testid="repository-results"], [data-testid="repository-empty"]').first().waitFor()
+}
+
+const shot = (page, name) =>
+  env.E2E_SCREENSHOT_DIR ? page.screenshot({ path: `${env.E2E_SCREENSHOT_DIR}/${name}.png` }) : Promise.resolve()
+
+const assetCount = (page, n) =>
+  page.waitForFunction((expected) => document.querySelectorAll('[data-testid="assets"] li').length === expected, n)
 
 /** Clicks and waits for the backend's answer to the given method. */
 async function clickAndWait(page, locator, method) {
@@ -289,12 +326,73 @@ try {
   check('the description survived the reload', (await admin.getByTestId('description-input').inputValue()) === description)
 
   step('Admin: assets (live in the tool)')
-  await upload(admin, 'asset-input', [png('first.png', RED_PNG), png('second.png', BLUE_PNG)], '/assets')
-  await admin.waitForFunction(() => document.querySelectorAll('[data-testid="assets"] li').length === 2)
+  await uploadFromComputer(admin, [png('first.png', RED_PNG), png('second.png', BLUE_PNG)])
+  await assetCount(admin, 2)
   check('two assets uploaded and shown', await imagesLoaded(admin, '[data-testid="assets"] li'))
   await clickAndWait(admin, admin.getByTestId('asset-remove').first(), 'DELETE')
   await admin.waitForFunction(() => document.querySelectorAll('[data-testid="assets"] li').length === 1)
   check('one asset removed', true)
+  check('an uploaded asset offers the export, not the Repository info', (await count(admin, 'asset-export')) === 1 && (await count(admin, 'asset-repository-info')) === 0)
+
+  step('Admin: import from the UNICHE Repository (read-only there)')
+  await searchRepository(admin, 'ink bottle')
+  check('"ink bottle" is a 3D model: nothing among the images', (await count(admin, 'repository-empty')) === 1)
+  await searchRepository(admin, 'ink bottle', '3d')
+  check('as a 3D model it is found, with a preview', (await admin.locator('[data-testid="repository-results"] li').count()) === 1 && (await imagesLoaded(admin, '[data-testid="repository-results"] li')))
+  await shot(admin, 'search')
+  await admin.getByTestId('repository-import').first().click()
+  await admin.getByTestId('modal').waitFor({ state: 'detached' })
+  await assetCount(admin, 2)
+  check('importing closes the popup and adds a 3D asset, shown by its thumbnail', (await admin.locator('[data-testid="assets"] li[data-kind="3d"][data-linked="imported"]').count()) === 1 && (await imagesLoaded(admin, '[data-testid="assets"] li')))
+
+  await admin.getByTestId('asset-repository-info').click()
+  await admin.getByTestId('repository-metadata').waitFor()
+  check('the info popup reads the metadata from the Repository', (await admin.getByTestId('repository-metadata').innerText()).includes('Ink Bottle'))
+  check('and says where the copy came from', (await admin.getByTestId('repository-link').innerText()).startsWith('Imported from'))
+  await shot(admin, 'info')
+  await admin.getByTestId('repository-info-close').click()
+  await admin.getByTestId('modal').waitFor({ state: 'detached' })
+
+  await searchRepository(admin, 'milkmaid')
+  await admin.getByTestId('repository-import').first().click()
+  await admin.getByTestId('modal').waitFor({ state: 'detached' })
+  await assetCount(admin, 3)
+  check('an image is imported too, with its attribution', (await count(admin, 'asset-attribution')) === 2 && (await imagesLoaded(admin, '[data-testid="assets"] li')))
+  await searchRepository(admin, 'milkmaid')
+  await shot(admin, 'assets')
+  check('a second copy is not offered', (await admin.getByTestId('repository-blocked').innerText()) === 'Already in this project.')
+  await admin.getByTestId('add-asset-cancel').click()
+  await admin.getByTestId('modal').waitFor({ state: 'detached' })
+
+  const listed = (await api('GET', `/projects/${projectId}/assets`, { token: adminToken })).json()
+  const model = listed.find((asset) => asset.kind === '3d')
+  check('the link is recorded with the Repository asset id', Boolean(model?.repository?.assetId) && model.repository.direction === 'imported')
+  await clickAndWait(admin, admin.locator('[data-testid="assets"] li[data-kind="3d"]').getByTestId('asset-remove'), 'DELETE')
+  await assetCount(admin, 2)
+  await searchRepository(admin, 'ink bottle', '3d')
+  check('removing the copy left the Repository asset alone: it can be imported again', (await count(admin, 'repository-import')) === 1)
+  await admin.getByTestId('add-asset-cancel').click()
+  await admin.getByTestId('modal').waitFor({ state: 'detached' })
+
+  // An export creates an asset in the live Repository that this tool cannot delete, so it runs
+  // only when asked for: E2E_REPOSITORY_EXPORT=1 in .env.e2e.local.
+  if (env.E2E_REPOSITORY_EXPORT === '1') {
+    step('Admin: export to the UNICHE Repository (creates a private asset there)')
+    await admin.getByTestId('asset-export').click()
+    await admin.getByTestId('export-title').fill('Ref-impl e2e test asset (safe to delete)')
+    check('visibility starts as private', await admin.getByTestId('export-private').isChecked())
+    await shot(admin, 'export')
+    await admin.getByTestId('export-submit').click()
+    await admin.getByTestId('modal').waitFor({ state: 'detached' })
+    await admin.locator('[data-testid="assets"] li[data-linked="exported"]').waitFor()
+    check('the exported asset is linked', (await count(admin, 'asset-export')) === 0)
+    const exported = (await api('GET', `/projects/${projectId}/assets`, { token: adminToken })).json().find((asset) => asset.repository?.direction === 'exported')
+    const info = (await api('GET', `/projects/${projectId}/assets/${exported.id}/repository`, { token: adminToken })).json()
+    check('and readable at the Repository, as private', info.available === true && info.visibility === 'private')
+    console.log(`  note  Repository asset ${info.assetId}; the Repository names the exporter as owner: ${info.ownedByYou}`)
+  } else {
+    console.log('\nExport to the Repository: skipped (set E2E_REPOSITORY_EXPORT=1 to run it; it leaves an asset there)')
+  }
 
   step('Audience: the experience app before publishing')
   const audienceContext = await browser.newContext()
@@ -321,7 +419,8 @@ try {
   check('organisation name', (await audience.getByTestId('project-organisation').innerText()) === env.E2E_ORGANISATION)
   check('description, with its line break', (await audience.getByTestId('project-description').innerText()) === description)
   check('image, without a token', await imagesLoaded(audience, byTestId('project-image')))
-  check('one asset, without a token', (await audience.locator('[data-testid="assets"] li').count()) === 1 && (await imagesLoaded(audience, '[data-testid="assets"] li')))
+  check('two assets, without a token', (await audience.locator('[data-testid="assets"] li').count()) === 2 && (await imagesLoaded(audience, '[data-testid="assets"] li')))
+  check('the imported one carries its attribution', (await audience.getByTestId('asset-attribution').filter({ hasText: 'The Milkmaid' }).count()) === 1)
   const publicImage = await api('GET', `/public/projects/${projectId}/image`)
   check('the public image is the copy of the Catalogue image', publicImage.body.equals(BLUE_PNG))
   const foreignHosts = [...audienceHosts].filter((host) => ![env.EXPERIENCE_HOST, env.AUTHORING_API_HOST].some((own) => host.startsWith(own)))
@@ -350,11 +449,11 @@ try {
   await curator.getByTestId('description-save').click()
   await curator.getByTestId('description-saved').waitFor()
   check('the curator edits the description', true)
-  await upload(curator, 'asset-input', png('curator.png', RED_PNG), '/assets')
-  await curator.waitForFunction(() => document.querySelectorAll('[data-testid="assets"] li').length === 2)
+  await uploadFromComputer(curator, png('curator.png', RED_PNG))
+  await assetCount(curator, 3)
   check('the curator uploads an asset', true)
   await clickAndWait(curator, curator.getByTestId('asset-remove').last(), 'DELETE')
-  await curator.waitForFunction(() => document.querySelectorAll('[data-testid="assets"] li').length === 1)
+  await assetCount(curator, 2)
   check('the curator removes an asset', true)
   await curator.goto(AUTHORING)
   await curator.getByTestId('organisations').waitFor()

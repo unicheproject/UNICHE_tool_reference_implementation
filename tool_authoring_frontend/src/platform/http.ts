@@ -14,7 +14,7 @@ export const apiBaseUrl: string = import.meta.env.VITE_API_BASE_URL
  *   403  signed in, not allowed   → explain
  *   404  no access, or gone       → "not found"; the platform does not say which
  *   409  refused (taken, archived) → show the message
- *   503  the Catalogue is down    → say so and offer a retry; never show it as "nothing here"
+ *   503  a platform service is down → say so and offer a retry; never show it as "nothing here"
  *   0    the request did not reach the backend (network, CORS)
  */
 export class ApiError extends Error {
@@ -81,10 +81,16 @@ export function apiSend<T>(method: 'POST' | 'PUT', path: string, body: unknown):
   })
 }
 
-/** A protected file upload: multipart form with one part named "file". */
-export function apiUpload<T>(path: string, file: File): Promise<T> {
+/**
+ * A protected file upload: a multipart form with the file in a part named "file", plus whatever
+ * else the route takes (other files, plain fields).
+ */
+export function apiUpload<T>(path: string, file: File, more: Record<string, File | string> = {}): Promise<T> {
   const form = new FormData()
   form.append('file', file)
+  for (const [name, value] of Object.entries(more)) {
+    form.append(name, value)
+  }
   return apiJson<T>(path, { method: 'POST', body: form })
 }
 

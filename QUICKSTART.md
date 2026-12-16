@@ -121,11 +121,22 @@ The full description is in [docs/idp_integration](./docs/idp_integration/README.
    its projects of this tool. A manager (or platform admin) also sees **New project**: give a
    title and a slug (derived from the title; it cannot be changed later) and optionally a
    description.
-3. **Project.** Everyone with access can edit the **description** and upload or remove **assets**
-   (PNG, JPEG or WebP, up to 10 MB each). A manager can also **Rename**, upload or remove the
-   **image**, and **Publish**.
+3. **Project.** Everyone with access can edit the **description** and add or remove **assets**.
+   A manager can also **Rename**, upload or remove the **image**, and **Publish**.
+   - **Upload asset** opens a popup with two ways to add one. *Upload from your computer*: an
+     image (PNG, JPEG or WebP, up to 10 MB), or a 3D model (`.glb`, up to 50 MB) together with a
+     thumbnail image for it. *Search in UNICHE Repository*: type a title or creator, press
+     Search, and **Import** a result; a copy is added to the project. Try "milkmaid" for an
+     image, or choose "3D model" and try "ink bottle".
+   - An asset that came from the Repository shows its creator and licence, and an **info icon**
+     that opens what the Repository says about it.
+   - An asset you uploaded shows an **export icon**: fill in the metadata and it is created at the
+     UNICHE Repository. This is a real, shared service and the export cannot be undone from the
+     tool; keep test exports private.
+   - **Remove** always removes only the project's copy.
 4. **Experience.** A published project appears on http://uniche-tool-experience.localhost for
-   everyone, without sign-in, with its title, organisation, image, description and assets.
+   everyone, without sign-in, with its title, organisation, image, description and assets (with
+   the attribution of those that came from the Repository).
    **Unpublish** removes it again.
 5. **Deep link.** `http://uniche-tool-authoring.localhost/?project=<uuid>` opens that project,
    through the login page if you are signed out. This is the address the Portal uses.
@@ -144,11 +155,10 @@ It compares the live OpenAPI document with the copy tracked in
 make repository-api-check    # the same for the UNICHE Repository's API
 ```
 
-The Repository integration is a design so far
-([docs/repository_integration](./docs/repository_integration/README.md)); its copy is
-`docs/repository_integration/repository-openapi.yaml`. Both checks read their URLs from `.env`: a
-`.env` from before this needs `REPOSITORY_BASE_URL` and `REPOSITORY_OPENAPI_URL` from
-`.env.example`.
+Its copy is `docs/repository_integration/repository-openapi.yaml`; how the tool uses the
+Repository is in [docs/repository_integration](./docs/repository_integration/README.md). A `.env`
+from before this integration needs `REPOSITORY_BASE_URL` and `REPOSITORY_OPENAPI_URL` from
+`.env.example`; without the first the backend does not start.
 
 ### End-to-end test
 
@@ -167,6 +177,15 @@ or newer on the host, and a Chromium (`npx playwright install chromium`, or `E2E
 
 The second user gets access to the test project through a Catalogue invitation the script issues
 and accepts, the first time it runs.
+
+It also imports two assets from the live UNICHE Repository into the test project (a 3D model and
+an image), which only reads there. The export is left out, because an exported asset cannot be
+deleted again; to include it once, after changing the export:
+
+```bash
+E2E_REPOSITORY_EXPORT=1 make e2e                  # leaves one private test asset at the Repository
+E2E_SCREENSHOT_DIR=/some/existing/dir make e2e    # saves a picture of each popup
+```
 
 ## 7. Develop
 
