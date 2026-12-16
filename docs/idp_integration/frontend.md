@@ -4,8 +4,8 @@ How `tool_authoring_frontend` signs authors in against the UNICHE IdP, with the 
 `ref-implementation-web`. Everything below is about that app, except the last section:
 [`tool_experience`](#tool_experience-no-sign-in) has no sign-in and none of this applies to it.
 
-**Status: implemented** in `tool_authoring_frontend/src/auth.ts` (the wrapper around
-`keycloak-js`), `src/api.ts` (token on API calls), `src/main.ts` (startup) and
+**Status: implemented** in `tool_authoring_frontend/src/platform/auth.ts` (the wrapper around
+`keycloak-js`), `src/platform/http.ts` (token on API calls), `src/main.ts` (startup) and
 `public/silent-check-sso.html`. It follows the pattern of the platform's existing SPAs (the Portal,
 the Media Editor) rather than inventing one.
 
@@ -105,7 +105,8 @@ URIs, which the `+` setting covers.
 
 ## Calling the backend
 
-One function owns the token, and every protected API call goes through it (`api.ts`):
+One function owns the token, and every protected API call goes through it (`send` in
+`platform/http.ts`; in essence):
 
 ```ts
 async function authorizedFetch(path: string, init: RequestInit = {}) {

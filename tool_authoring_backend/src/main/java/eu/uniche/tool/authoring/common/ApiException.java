@@ -1,0 +1,46 @@
+package eu.uniche.tool.authoring.common;
+
+import org.springframework.http.HttpStatus;
+
+/**
+ * A failure the API reports to its caller: an HTTP status, a stable machine-readable code and a
+ * message a user interface may show as it is. Everything the application refuses on purpose is one
+ * of these; {@link ApiExceptionHandler} turns it into the response.
+ */
+public class ApiException extends RuntimeException {
+
+	private final HttpStatus status;
+
+	private final String code;
+
+	public ApiException(HttpStatus status, String code, String message) {
+		super(message);
+		this.status = status;
+		this.code = code;
+	}
+
+	public HttpStatus status() {
+		return status;
+	}
+
+	public String code() {
+		return code;
+	}
+
+	public static ApiException notFound(String message) {
+		return new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", message);
+	}
+
+	public static ApiException forbidden(String message) {
+		return new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", message);
+	}
+
+	public static ApiException badRequest(String code, String message) {
+		return new ApiException(HttpStatus.BAD_REQUEST, code, message);
+	}
+
+	public static ApiException conflict(String code, String message) {
+		return new ApiException(HttpStatus.CONFLICT, code, message);
+	}
+
+}

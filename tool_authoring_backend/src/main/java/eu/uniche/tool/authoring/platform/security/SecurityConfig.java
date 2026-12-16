@@ -1,4 +1,4 @@
-package eu.uniche.tool.authoring;
+package eu.uniche.tool.authoring.platform.security;
 
 import java.util.List;
 
@@ -24,7 +24,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
  * {@code /api/v1/public/} prefix, which is what the experience frontend calls.
  */
 @Configuration
-class SecurityConfig {
+public class SecurityConfig {
 
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {

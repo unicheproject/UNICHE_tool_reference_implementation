@@ -7,10 +7,13 @@ change to a command, an environment variable, a hostname or a port updates it in
 
 - Docker Engine with the Compose plugin (Docker 29 / Compose v5 verified).
 - `make`, `curl`, `bash`.
-- Port 80 free on the host, or another port set in `.env` (see [Troubleshooting](#7-troubleshooting)).
+- Port 80 free on the host, or another port set in `.env` (see [Troubleshooting](#8-troubleshooting)).
 - Network access to the UNICHE IdP, `https://idp.uniche-eccch.eu`, from the browser and from the
   backend container. It is a deployed service and is never run locally.
-- A UNICHE account, to sign in to the authoring frontend.
+- Network access to the UNICHE Catalogue, `https://catalogue.uniche-eccch.eu`, from the backend
+  container. Also a deployed service.
+- A UNICHE account, to sign in to the authoring frontend. To see anything there it must manage an
+  organisation in the Catalogue or have a project shared with it.
 
 No JDK, Node or pnpm is needed on the host: the toolchains live in the dev images. Install them
 only if you want your IDE to resolve dependencies.
@@ -45,13 +48,13 @@ make ps       # every service "Up", four of them "(healthy)"
 
 ### In the browser
 
-Open the two frontend URLs. Each page calls `GET /api/v1/public/ping` on the API when it loads and
-shows a green box with the service name, the server time and the PostgreSQL version. That one box
-proves browser → Traefik → backend → database, and that CORS lets this origin through. A red box
-means the call was blocked or the backend is down; the browser console has the reason.
+Open the experience frontend. It lists the published projects ("Nothing has been published yet"
+on a new installation) and, at the bottom, the backend's name and the PostgreSQL version. That
+line proves browser → Traefik → backend → database, and that CORS lets this origin through. A red
+box instead means the call was blocked or the backend is down; the browser console has the reason.
 
-The experience frontend is anonymous and stops there. The authoring frontend also shows **Sign in
-required**; see [Sign in](#5-sign-in).
+The authoring frontend shows **Sign in required**; see [Sign in](#5-sign-in) and
+[Use the tool](#6-use-the-tool).
 
 ### From the command line
 
@@ -60,14 +63,19 @@ make smoke
 ```
 
 It checks, through Traefik, that both frontends serve their app shell, that the public ping reaches
-the database, that protected routes answer `401` without a valid token, that the IdP reports the
-configured issuer, that the API allows both frontend origins (simple request and preflight with an
+the database, that protected routes (identity, organisations, projects, uploads) answer `401`
+without a valid token while the public project list answers without one, that the IdP reports the
+configured issuer and the Catalogue is reachable, that the API allows both frontend origins (simple request and preflight with an
 `Authorization` header), and that an unknown origin is rejected with 403 and no
 `Access-Control-Allow-Origin`. It does not sign in.
 
 ```bash
-make backend-test     # backend tests (token validation, route rules, CORS), in the container
+make backend-test     # backend tests, in the container
 ```
+
+The backend tests need neither the live IdP nor the live Catalogue: `TestIdp` signs the tokens and
+`StubCatalogue` answers as the Catalogue would. They use the stack's PostgreSQL, in a schema of
+their own that is dropped afterwards.
 
 ## 5. Sign in
 
@@ -76,9 +84,9 @@ the realm `uniche` (settings `IDP_*` in `.env`).
 
 1. Open http://uniche-tool-authoring.localhost and click **Sign in**.
 2. Log in on the UNICHE IdP page. The browser returns to the app.
-3. The page shows **Signed in** with your name, and a green **Protected call accepted: GET /me**
-   box. That box is the backend's answer: it validated your token (signature, issuer, expiry,
-   audience) and read your identity from it.
+3. The header shows your name, and the page lists your organisations. Open **Diagnostics** at the
+   bottom: "Token accepted as" is the backend's answer to `GET /me`. It validated your token
+   (signature, issuer, expiry, audience) and read your identity from it.
 4. Reload. You stay signed in without seeing the IdP. Tokens are kept in memory only, so this
    works through a silent check against the IdP; see the note below if you are signed out instead.
 5. **Sign out** ends the session at the IdP, for every UNICHE application in this browser.
@@ -98,7 +106,51 @@ Until then, clicking **Sign in** brings you back immediately without a password.
 
 The full description is in [docs/idp_integration](./docs/idp_integration/README.md).
 
-## 6. Develop
+## 6. Use the tool
+
+> **This writes to the live Catalogue, under the slug of the real iGuide tool** (`TOOL_SLUG=iguide`
+> in `.env`, until the reference implementation has a registry entry of its own). The projects
+> listed are real iGuide projects, and a project you create or rename here appears in iGuide and
+> in the Portal. Create clearly named test projects and leave the others alone. The tool cannot
+> delete a project; that is done in the Portal.
+
+1. **Organisations.** After sign-in the first page lists the organisations you can work in: those
+   you manage, and those in which a project was shared with you. With neither, it says "No
+   organisation found".
+2. **Organisation.** Click one. You see its name, its image if it has one in the Catalogue, and
+   its projects of this tool. A manager (or platform admin) also sees **New project**: give a
+   title and a slug (derived from the title; it cannot be changed later) and optionally a
+   description.
+3. **Project.** Everyone with access can edit the **description** and upload or remove **assets**
+   (PNG, JPEG or WebP, up to 10 MB each). A manager can also **Rename**, upload or remove the
+   **image**, and **Publish**.
+4. **Experience.** A published project appears on http://uniche-tool-experience.localhost for
+   everyone, without sign-in, with its title, organisation, image, description and assets.
+   **Unpublish** removes it again.
+5. **Deep link.** `http://uniche-tool-authoring.localhost/?project=<uuid>` opens that project,
+   through the login page if you are signed out. This is the address the Portal uses.
+
+How it works: [docs/catalogue_integration](./docs/catalogue_integration/README.md).
+
+### End-to-end test
+
+```bash
+cp .env.e2e.example .env.e2e.local     # then fill in two test users; the file is never committed
+make e2e
+```
+
+`make e2e` drives a headless browser through everything above, against the **live** IdP and
+Catalogue: as a manager (or admin) it creates one project named "Ref-impl e2e test" in
+`E2E_ORGANISATION`, renames it, sets its image, edits it, publishes it and checks the experience
+app; as a second user who manages nothing it checks that the manager-only controls are absent and
+that the API refuses the same actions with `403`. The project is reused on later runs and never
+deleted, and no other project is touched. Two things it needs that nothing else here does: Node 20
+or newer on the host, and a Chromium (`npx playwright install chromium`, or `E2E_CHROMIUM`).
+
+The second user gets access to the test project through a Catalogue invitation the script issues
+and accepts, the first time it runs.
+
+## 7. Develop
 
 The source is bind-mounted into the containers; nothing is rebuilt after an edit.
 
@@ -107,6 +159,9 @@ The source is bind-mounted into the containers; nothing is rebuilt after an edit
 - **Backend**: devtools restarts the application when `target/classes` changes. Compile from your
   IDE, or run `make backend-compile`. Remote debugging: attach to `localhost:5005`.
 - **Database**: `psql -h localhost -p 5432 -U uniche_tool uniche_tool` (credentials from `.env`).
+  The schema is created by Liquibase when the backend starts; a change is a new file under
+  `tool_authoring_backend/src/main/resources/db/changelog/`.
+- **Uploaded files** are in the `tool-assets` volume, mounted in the backend at `/data/assets`.
 - **New frontend dependency**: `docker compose exec tool_experience pnpm add <package>`; commit
   `package.json` and `pnpm-lock.yaml`.
 - **New backend dependency**: add it to `pom.xml`, then `docker compose restart tool_authoring_backend`.
@@ -115,13 +170,13 @@ The source is bind-mounted into the containers; nothing is rebuilt after an edit
 make logs                              # follow everything
 make logs s=tool_authoring_backend     # one service
 make down                              # stop; database and dependency caches survive
-make clean                             # stop and drop the volumes too
+make clean                             # stop and drop the volumes too (database and uploads)
 make help                              # every target
 ```
 
 After changing `.env`, run `make up` again.
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 - **Port 80 is taken.** Set both `TRAEFIK_HTTP_PORT=8088` and `URL_PORT_SUFFIX=:8088` in `.env`,
   run `make up`, and add `:8088` to every URL above. `make smoke` fails its first check when the
@@ -139,6 +194,15 @@ After changing `.env`, run `make up` again.
 - **Signed in, but the protected call fails with 401.** Read the `WWW-Authenticate` header of the
   response in the browser's network tab; it names the failed check. An audience error means the
   client lacks the `uniche-platform-audience` default scope.
+- **"No organisation found" after signing in.** Your account manages no organisation and has no
+  project shared with it. Rights are given in the Portal, not here.
+- **An organisation shows no projects, though it has some.** The list holds only projects of the
+  tool named by `TOOL_SLUG`.
+- **"The UNICHE platform is temporarily unavailable" (503).** The backend could not reach the
+  Catalogue at `CATALOGUE_BASE_URL`, or it answered with an error. Nothing is shown or changed
+  while that lasts; `make smoke` checks the connection.
+- **The backend does not start after pulling changes.** A new required variable is missing from
+  your `.env`; compare it with `.env.example`.
 - **A public call failed in a frontend.** The page's origin must be listed in the backend's
   `CORS_ALLOWED_ORIGINS`, which compose builds from `AUTHORING_HOST`, `EXPERIENCE_HOST` and
   `URL_PORT_SUFFIX`.

@@ -1,0 +1,12 @@
+{
+  "name": "uniche-tool-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end check of the running stack against the live UNICHE IdP and Catalogue.",
+  "scripts": {
+    "e2e": "node run.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}

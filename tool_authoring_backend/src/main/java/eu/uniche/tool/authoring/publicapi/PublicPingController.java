@@ -1,4 +1,4 @@
-package eu.uniche.tool.authoring;
+package eu.uniche.tool.authoring.publicapi;
 
 import java.time.Instant;
 
@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/v1/public")
-class PublicPingController {
+public class PublicPingController {
 
 	private final JdbcClient jdbc;
 

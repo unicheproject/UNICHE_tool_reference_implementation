@@ -15,6 +15,10 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Answers;
+import eu.uniche.tool.authoring.platform.security.MeController;
+import eu.uniche.tool.authoring.platform.security.SecurityConfig;
+import eu.uniche.tool.authoring.publicapi.PublicPingController;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -32,7 +36,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  * live IdP.
  */
 @WebMvcTest(controllers = { MeController.class, PublicPingController.class },
-		properties = "app.cors.allowed-origins=" + ApiSecurityTest.AUTHORING + "," + ApiSecurityTest.EXPERIENCE)
+		properties = { "app.cors.allowed-origins=" + ApiSecurityTest.AUTHORING + "," + ApiSecurityTest.EXPERIENCE,
+				"app.catalogue.base-url=http://catalogue.test", "app.tool.slug=test-tool" })
 @Import(SecurityConfig.class)
 class ApiSecurityTest {
 

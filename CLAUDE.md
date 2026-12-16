@@ -8,7 +8,11 @@ run and test; keep both current when a command, variable, hostname or port chang
 - `make up` / `make down` / `make clean`: start (build, wait for health), stop, stop and drop volumes.
 - `make smoke`: URL and CORS checks against the running stack. Run it after any change to compose,
   routing, CORS or the ping endpoint.
-- `make backend-test`: backend tests, inside the backend container.
+- `make backend-test`: backend tests, inside the backend container (they use the stack's
+  PostgreSQL in a throwaway schema, so the stack must be up).
+- `make e2e`: browser test against the live IdP and Catalogue; needs `.env.e2e.local` and Node on
+  the host. It writes to the live Catalogue: one reused test project, nothing else. Run it after a
+  change to a flow, not routinely.
 - `make backend-compile`: recompile so that devtools restarts the backend.
 - Frontend type-check and build: `docker compose exec tool_experience pnpm build` (same for
   `tool_authoring_frontend`); delete the resulting `dist/`.
@@ -39,10 +43,39 @@ run and test; keep both current when a command, variable, hostname or port chang
   never configure the two sides separately.
 - Tokens stay in memory in the browser, never in web storage.
 - Backend security tests use `TestIdp` (local key and JWKS) and the real decoder; they must not
-  need the live IdP.
+  need the live IdP. Likewise `StubCatalogue` stands in for the Catalogue.
+
+## Architecture
+
+`docs/architecture.md` is the map; keep it current when a module is added or its job changes.
+
+- Two layers. Platform (`platform/security`, `platform/catalogue`, `platform/access` in the
+  backend; `src/platform/` in the authoring frontend) is the same for every UNICHE tool. Tool
+  (`organisation`, `project`, `asset`, `storage`, `publicapi`; `src/api`, `src/views`) is what a
+  real tool replaces. The tool layer depends on the platform layer, never the reverse.
+- Only `HttpCatalogueClient` calls the Catalogue, always with the current user's token. Anything
+  but a clear answer becomes `503`; a failure never grants access.
+- A controller obtains a project only through `ProjectAccess` (`requireProject`,
+  `requireWritable`, `requireManager`). No project-scoped route skips it.
+- The Catalogue project UUID is the primary key of `project`. Title and image are changed at the
+  Catalogue; description, assets and `published` are the tool's.
+- A Catalogue `404` soft-deletes a companion row only when the asker manages the row's
+  organisation. Never make that unconditional: any user could then unpublish any project.
+- `/api/v1/public/**` makes no Catalogue call and serves published projects only, from the tool's
+  own data (the public snapshot).
+- Uploads: type detected from the bytes, storage keys built from UUIDs, bytes behind `FileStorage`.
+- In the frontends only `platform/http.ts` (authoring) and `api.ts` (experience) call `fetch`.
+  Views go through `src/api/*`. Protected images use `AuthedImage`.
+- `TOOL_SLUG=iguide` is the real iGuide tool. Never create, rename or otherwise change projects in
+  the live Catalogue except the e2e test project ("Ref-impl e2e test").
+- Test credentials live only in `.env.e2e.local` (ignored). Never put them in a tracked file, a
+  commit message or a log.
+- The code is a template for other stacks: comment the why of each module and rule, and keep
+  framework cleverness out of the way.
 
 ## Documentation
 
+- `docs/architecture.md` describes the layers and modules, with a porting checklist.
 - `docs/<integration>/` holds one folder per platform integration (`docs/idp_integration` for the
   UNICHE IdP). Each document states whether it describes implemented behaviour or a design; update
   that status line when the implementation lands.

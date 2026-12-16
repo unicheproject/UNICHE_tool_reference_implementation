@@ -1,0 +1,59 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-project
+      author: uniche
+      comment: >
+        Companion row of a Catalogue project. The primary key IS the Catalogue's project UUID, so
+        there is no id mapping. name/slug/status/org_id are copies refreshed on every access (the
+        Catalogue's values win); description and published belong to this tool only.
+      changes:
+        - createTable:
+            tableName: project
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: org_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: name, type: varchar(200), constraints: { nullable: false } }
+              - column: { name: slug, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: status, type: varchar(32), constraints: { nullable: false } }
+              - column: { name: description, type: text, defaultValue: "", constraints: { nullable: false } }
+              - column: { name: published, type: boolean, defaultValueBoolean: false, constraints: { nullable: false } }
+              # Public snapshot: what the anonymous experience app shows. It is copied here from the
+              # Catalogue by signed-in users, because nobody can ask the Catalogue without a token.
+              - column: { name: public_org_name, type: varchar(200) }
+              - column: { name: public_image_key, type: varchar(200) }
+              - column: { name: public_image_content_type, type: varchar(100) }
+              - column: { name: public_synced_at, type: timestamptz }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+              - column: { name: updated_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+              # Soft delete: set when the Catalogue no longer shows the project to anyone who asks.
+              - column: { name: deleted_at, type: timestamptz }
+        - createIndex:
+            tableName: project
+            indexName: project_org_idx
+            columns:
+              - column: { name: org_id }
+
+  - changeSet:
+      id: 001-project-asset
+      author: uniche
+      comment: Metadata of an uploaded image. The bytes are in the file storage under storage_key.
+      changes:
+        - createTable:
+            tableName: project_asset
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column:
+                  name: project_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: project_asset_project_fk, references: project(id) }
+              - column: { name: storage_key, type: varchar(200), constraints: { nullable: false, unique: true } }
+              - column: { name: original_filename, type: varchar(255), constraints: { nullable: false } }
+              - column: { name: content_type, type: varchar(100), constraints: { nullable: false } }
+              - column: { name: size_bytes, type: bigint, constraints: { nullable: false } }
+              - column: { name: created_by, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: created_at, type: timestamptz, defaultValueComputed: now(), constraints: { nullable: false } }
+        - createIndex:
+            tableName: project_asset
+            indexName: project_asset_project_idx
+            columns:
+              - column: { name: project_id }

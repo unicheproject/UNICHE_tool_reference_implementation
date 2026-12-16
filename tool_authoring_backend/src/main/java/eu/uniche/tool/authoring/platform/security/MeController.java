@@ -1,4 +1,4 @@
-package eu.uniche.tool.authoring;
+package eu.uniche.tool.authoring.platform.security;
 
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/v1")
-class MeController {
+public class MeController {
 
 	private static final String SERVICE_ACCOUNT_PREFIX = "service-account-";
 

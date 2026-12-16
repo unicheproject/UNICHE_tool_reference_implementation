@@ -4,14 +4,15 @@ How a UNICHE tool works with the UNICHE Catalogue: who may do what, which projec
 the tool keeps its own data in step. The IdP answers "who is this user"
 ([../idp_integration](../idp_integration/README.md)); the Catalogue answers "what may this user do".
 
-**Status: documentation only.** Nothing described here is implemented in this repository yet.
+**Status: implemented** (phase 1: organisations, project list, open, create, rename, image,
+publication). Deleting a project from the tool and the reconciliation sweep are designs.
 
 | Document | Read it to |
 |---|---|
 | this file | understand the model, the rules and what has to exist before the tool can integrate |
 | [catalogue-api.md](./catalogue-api.md) | see the Catalogue endpoints a tool calls and what they return |
-| [project-lifecycle.md](./project-lifecycle.md) | follow each flow: open, list, create, rename, delete |
-| [backend.md](./backend.md) | design of the integration in `tool_authoring_backend` |
+| [project-lifecycle.md](./project-lifecycle.md) | follow each flow: choose an organisation, list, open, create, change |
+| [backend.md](./backend.md) | the integration in `tool_authoring_backend`: client, access check, routes, database |
 | [frontend.md](./frontend.md) | what the authoring UI shows, and why the experience app is not involved |
 | [reconciliation.md](./reconciliation.md) | the background sweep for deletions made elsewhere (later phase) |
 
@@ -50,11 +51,17 @@ allow an action on project P (in organisation O) if
   OR the user is a curator of P
 ```
 
-Some actions are narrower: creating, renaming and deleting a project are for managers of the
-organisation and platform admins only. The Catalogue enforces all of this itself.
+Some actions are narrower: creating, renaming and deleting a project, and changing its image, are
+for managers of the organisation and platform admins only. The Catalogue enforces all of this
+itself.
 
 **A tool never re-implements the rule.** It asks the Catalogue, with the user's own token, and
 acts on the answer. None of these rights are in the token.
+
+The one thing a tool has to decide itself is who may change a field that exists *only in the
+tool*, because the Catalogue cannot refuse what it does not know. This tool has one such case:
+publishing a project to the anonymous experience app is for managers and admins. The backend
+decides it from the Catalogue's own answer to `GET /me/authorization`, never from the token.
 
 ## The model in five rules
 
@@ -66,9 +73,9 @@ acts on the answer. None of these rights are in the token.
 3. **The Catalogue's answer is the access check.** `GET /projects/{id}` returning `200` means the
    user may work on the project; `404` means "no access, or it no longer exists", and the tool
    does not need to know which.
-4. **Platform fields live in the Catalogue, tool fields live in the tool.** Name, slug,
-   organisation, tool and status belong to the Catalogue. Anything specific to this tool (a
-   description, editor state, content) stays in the tool's database and is never pushed up.
+4. **Platform fields live in the Catalogue, tool fields live in the tool.** Name, slug, image,
+   organisation, tool and status belong to the Catalogue. Anything specific to this tool (the
+   description, the assets, whether it is published) stays in the tool and is never pushed up.
 5. **The Catalogue never calls a tool.** There are no webhooks. A tool learns about changes by
    asking: on the next access (lazily), and later through a periodic sweep.
 
@@ -80,7 +87,7 @@ Only **`tool_authoring_backend`**. The browser never calls the Catalogue directl
 flowchart LR
     A[tool_authoring_frontend] -- "Bearer user token" --> B[tool_authoring_backend]
     B -- "same Bearer user token" --> C[UNICHE Catalogue]
-    B --> D[(tool_db: companion rows)]
+    B --> D[(tool_db: companion rows, assets)]
     E[tool_experience] -- "anonymous, /api/v1/public/**" --> B
 ```
 
@@ -90,8 +97,9 @@ tool's origins at the Catalogue. (The Catalogue does not currently allow this to
 direct browser call would be refused; that is fine and intended.)
 
 `tool_experience` is anonymous, and every Catalogue endpoint needs a token, so the experience app
-has no path to the Catalogue at all. What the audience sees comes from the tool's own database
-through `/api/v1/public/**`.
+has no path to the Catalogue at all. What the audience sees comes from the tool's own data
+through `/api/v1/public/**`: the projects a manager published, with the tool's copy of their
+title, organisation name and image ([backend.md](./backend.md#publication-and-the-public-snapshot)).
 
 ## Prerequisites
 
@@ -101,9 +109,12 @@ Before any of this can work against the live Catalogue:
    *for a tool* (`toolSlug` is required and immutable), and the project list is filtered by it.
    There is no API for registering a tool; it is seeded by the Catalogue's maintainers through a
    database migration in the `UNICHEcatalogue` repository (see `091-seed-media-editor.yaml` there
-   for the pattern). Proposed slug: **`ref-implementation`**.
-2. **A test user with rights**: a manager of at least one organisation, to exercise create, rename
-   and delete; ideally also a curator-only user, to see the restricted behaviour.
+   for the pattern). **The reference implementation is not registered yet and runs as `iguide`**,
+   the slug of the real iGuide tool (`TOOL_SLUG` in `.env`): it shows the real iGuide projects,
+   and what it creates appears in iGuide. A slug of its own, `ref-implementation`, is proposed.
+2. **Test users with rights**: a manager of at least one organisation (or a platform admin), to
+   exercise create, rename, image and publication; and a user who manages nothing, to see the
+   restricted behaviour. `make e2e` uses one of each.
 3. **Outbound HTTPS** from the backend container to `catalogue.uniche-eccch.eu`.
 
 The IdP integration is already in place and is the fourth prerequisite: the tokens the authoring
@@ -113,7 +124,8 @@ frontend obtains carry the `uniche-platform` audience the Catalogue requires.
 
 | Phase | Content | Needs |
 |---|---|---|
-| 1 | open with access check and lazy provisioning, project list, create, rename, delete from the tool | the user's token only |
+| 1 (implemented) | organisations, project list, open with access check and lazy provisioning, create, rename, image, publication | the user's token only |
+| 1b (not implemented) | delete from the tool | the user's token only |
 | 2 | background reconciliation of deletions made elsewhere, to reclaim storage | a confidential client `ref-implementation-svc` and a Catalogue endpoint that does not exist yet |
 
 Phase 1 is complete and correct on its own. Phase 2 only reclaims storage sooner; see
@@ -122,18 +134,22 @@ Phase 1 is complete and correct on its own. Phase 2 only reclaims storage sooner
 ## Open questions
 
 - **Tool slug and registration.** Is `ref-implementation` the slug, and who adds the registry row
-  to the live Catalogue? Until it exists, create-up fails and the project list is always empty.
+  to the live Catalogue? Until then the tool borrows `iguide`.
 - **Category.** A registry row needs a category from a fixed list (`NARRATIVE`, `SPATIAL`, `XR`,
   `GUIDE`, `PHYGITAL`, `MR`, `HYBRID_3D`, `MEDIA`). Which one fits a reference tool?
-- **Platform admins in the project list.** `managedOrganisations` lists assignments; whether it is
-  filled for a platform admin who manages nothing explicitly has to be checked against the live
-  service. If not, admins get their candidate organisations from `GET /organisations`.
-- **What the audience may see.** Which projects are visible in `tool_experience` is a tool-local
-  decision (a "published" flag on the companion row is the obvious shape) and is not part of the
-  Catalogue contract.
+- **Portal links.** The Portal opens a project at its tool's registered `baseUrl` with
+  `?project={uuid}`. The tool handles that address, but for `iguide` projects the Portal points at
+  iGuide, so the link is tried by typing it.
+
+## Known limits
+
+Kept simple on purpose: the description is plain text; the last save wins (no locking); lists are
+not paged; the UI is in English only; a project deleted elsewhere stays in the public view until a
+manager next looks ([project-lifecycle.md](./project-lifecycle.md#deleted-elsewhere)).
 
 ## Source
 
 Distilled from the UNICHE Authoring Tool integration reference
 (`UNICHEauthoringToolReferenceImplementation`, sections 1 and 4 to 10) and checked against the live
-OpenAPI document of the Catalogue.
+OpenAPI document of the Catalogue. The behaviour described as implemented is exercised by
+`ToolFlowTest` against a stub and by `make e2e` against the live service.

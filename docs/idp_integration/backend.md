@@ -7,7 +7,7 @@ authoring SPA sends and never takes part in the login.
 It has two kinds of callers: `tool_authoring_frontend`, always with a token, and `tool_experience`,
 always without one.
 
-**Status: implemented** in `SecurityConfig.java` (route rules, CORS, resource server),
+**Status: implemented** in `platform/security/SecurityConfig.java` (route rules, CORS, resource server),
 `MeController.java` and `PublicPingController.java`, with the settings in `application.yaml`.
 
 ## What the backend does not need

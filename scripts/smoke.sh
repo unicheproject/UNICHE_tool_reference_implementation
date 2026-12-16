@@ -3,7 +3,8 @@
 #   1. the three public URLs answer;
 #   2. the backend allows the two frontend origins and nothing else (CORS);
 #   3. the public ping reaches the database;
-#   4. protected routes refuse a request without a valid token.
+#   4. protected routes refuse a request without a valid token, and the public project routes
+#      answer without one.
 #
 # It does not sign in: that needs a real user and a browser (QUICKSTART.md, "Sign in").
 #
@@ -59,6 +60,18 @@ check "the 401 is readable by the authoring frontend (CORS headers present)" "$(
 headers="$(api -D - -X OPTIONS -H "Origin: ${authoring_origin}" -H 'Access-Control-Request-Method: GET' \
   -H 'Access-Control-Request-Headers: authorization' -w 'status: %{http_code}\n' "${base}/api/v1/me")"
 check "preflight of a protected route passes without a token" "$(header status <<<"$headers")" "200"
+
+echo "Projects"
+some_id="00000000-0000-4000-8000-000000000000"
+check "the organisation list needs a token" "$(api -w '%{http_code}' "${base}/api/v1/organisations")" "401"
+check "a project needs a token" "$(api -w '%{http_code}' "${base}/api/v1/projects/${some_id}")" "401"
+check "an upload without a token answers 401" "$(api -w '%{http_code}' -X POST -F 'file=@/dev/null' "${base}/api/v1/projects/${some_id}/assets")" "401"
+check "published projects are listed without a token" "$(api -w '%{http_code}' "${base}/api/v1/public/projects")" "200"
+check "an unpublished project is not found publicly" "$(api -w '%{http_code}' "${base}/api/v1/public/projects/${some_id}")" "404"
+status="$(curl -s -m 10 -o /dev/null -w '%{http_code}' "${CATALOGUE_BASE_URL}/v3/api-docs")"
+check "the Catalogue is reachable at CATALOGUE_BASE_URL" "$status" "200"
+
+echo "Identity provider"
 issuer="${IDP_URL}/realms/${IDP_REALM}"
 discovered="$(curl -s -m 10 "${issuer}/.well-known/openid-configuration" | grep -o '"issuer":"[^"]*"' | cut -d'"' -f4)"
 check "the IdP reports the configured issuer" "$discovered" "$issuer"

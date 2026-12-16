@@ -2,67 +2,87 @@
 
 What the Catalogue integration means for the two frontends.
 
-**Status: design, not implemented.**
+**Status: implemented.**
 
 ## `tool_authoring_frontend`
 
-The authoring app never calls the Catalogue. It calls the tool backend's project routes
-([backend.md](./backend.md#routes-of-the-tool-backend)) with the token it already has, through the
-existing `authorizedFetch`. No new configuration and no new origin to register anywhere.
+The authoring app never calls the Catalogue. It calls the tool backend
+([backend.md](./backend.md#routes-of-the-tool-backend)) with the token it already has. There is no
+new origin to register anywhere.
 
-### Project list
+| Path | Holds |
+|---|---|
+| `src/platform/auth.ts`, `src/platform/http.ts` | sign-in, and the one function that sends requests: token attached, failures turned into `ApiError` |
+| `src/api/organisations.ts`, `projects.ts`, `assets.ts` | one module per resource: calls and types, nothing else |
+| `src/router.ts` | the three pages |
+| `src/views/` | `OrganisationsView`, `OrganisationView`, `ProjectView` |
+| `src/components/` | `AuthedImage`, `ErrorNotice`, `Diagnostics` |
 
-The landing view after sign-in: the author's projects of this tool, from `GET /api/v1/projects`.
-Each entry shows the name and the organisation. An empty list is a normal state, with a sentence
-that says why: the user has no projects for this tool yet.
+### Pages
 
-### Opening a project, and deep links
+| Address | Page |
+|---|---|
+| `/` | choose an organisation |
+| `/organisations/{orgId}` | the organisation and its projects of this tool; **New project** |
+| `/projects/{projectId}` | one project |
+| `/?project={uuid}` | the Portal's deep link; goes to `/projects/{uuid}` |
 
-A project has an address that contains its Catalogue UUID, and the Portal links to the tool with
-`?project={uuid}`. Two consequences:
+**Organisations.** The list is what the Catalogue lets the user reach: organisations they manage
+and organisations in which a project was shared with them (all of them for a platform admin). So
+every entry is eligible, and when there is none the page says "No organisation found". An
+organisation with an image in the Catalogue shows it next to its name, here and on its own page.
 
-- The login redirect must bring the user back to the **same URL, query included**. The IdP
-  integration already does this (`login()` uses the current address, and the cleanup after login
-  keeps the application's own query parameters).
-- Opening an address is the first time the tool hears of that project. The backend provisions it
-  on the fly; the frontend does nothing special.
+**Organisation.** Name, image, and the projects of this tool the user can see: all of them for a
+manager, the shared ones for a curator. **New project** is offered when `canManage` is true. The
+form asks for a title, a slug and a description. The slug follows the title as the user types
+(lower case, hyphens) and stays editable; it must match `[a-z0-9][a-z0-9-]{1,62}` and cannot be
+changed later, which the form says. A slug that is taken comes back as the Catalogue's message.
+
+**Project.**
+
+| Part | Lives in | Who changes it |
+|---|---|---|
+| title | Catalogue | manager, admin |
+| image | Catalogue (the project's branding image) | manager, admin |
+| description (plain text) | tool | anyone with access |
+| assets (images) | tool | anyone with access |
+| published | tool | manager, admin |
+
+Controls a user may not use are not rendered (`project.canManage`). An archived project is shown
+without any controls. Each part saves on its own, so nothing is half-saved.
+
+### Deep links
+
+A project's address contains its Catalogue UUID, and the Portal links to a tool with
+`?project={uuid}`. Opening either signed out goes through the IdP and returns to the same address:
+`login()` uses the current address, and the router is created only after the login redirect's
+parameters were removed from it. Opening an address is the first time the tool hears of that
+project; the backend provisions it on the fly and the frontend does nothing special.
 
 `404` is shown as "Project not found" without guessing whether it was deleted or the user lacks
 access. The Catalogue does not tell, on purpose.
 
-### New project
+### Images behind a token
 
-- The organisation picker is filled from `GET /api/v1/organisations/managed`, preselected when
-  there is one entry.
-- When the list is empty, the user is a curator: **New project** is not offered, and a line points
-  to the Portal, where a manager creates projects.
-- The form asks for a name and a slug. The slug is derived from the name as the user types
-  (lower case, hyphens) and stays editable; it must match `[a-z0-9][a-z0-9-]{1,62}` and cannot be
-  changed later, which the form says.
-- A slug that is already taken comes back from the Catalogue as an error on that field.
-
-### Rename and delete
-
-Both are offered to everyone who can open the project, and the Catalogue decides. A `403` becomes
-a plain message: "Only a manager of the organisation can rename or delete a project." The
-alternative, hiding the buttons for curators, needs the frontend to know the user's role per
-organisation; it can be added from `GET /api/v1/organisations/managed` and is a refinement, not a
-control.
+Organisation images, project images and assets are served by protected routes, and an `<img src>`
+cannot send a bearer token. `AuthedImage` fetches the bytes with the token, shows them through an
+object URL and releases it afterwards.
 
 ### Rules for the UI
 
 - **The UI never decides access.** Hiding a control is a courtesy to the user. The backend, asking
-  the Catalogue, is the control.
-- **Statuses are distinct**: `401` signs in again (already handled centrally); `403` explains;
-  `404` says not found; `503` says the platform is temporarily unavailable and offers a retry. A
-  `503` must not look like "you have no projects".
+  the Catalogue, is the control, and its refusal is shown as a message.
+- **Statuses are distinct** (`platform/http.ts`): `401` signs in again; `403` explains; `404` says
+  not found; `409` shows the reason; `503` says the platform is temporarily unavailable and offers
+  a retry. A `503` must not look like "you have no organisations".
 - **No authorization data in web storage**, for the same reason tokens are not kept there.
 
 ## `tool_experience`
 
-Not involved. The experience app is anonymous, the Catalogue accepts no anonymous call, and the
-tool backend makes no Catalogue call on a public route. The audience sees what the tool's own
-database marks as visible, through `/api/v1/public/**`.
+Anonymous, as before: no sign-in, no token, and no path to the Catalogue. It shows the projects
+authors published, from `/api/v1/public/**`: a list, and a page per project with title,
+organisation name, image, description and assets. Public images need no token, so plain `<img src>`
+is used here.
 
-Which projects those are is a decision inside the tool, listed as an open question in the
-[overview](./README.md#open-questions).
+What it shows of the Catalogue's data (title, organisation name, image) is the tool's own copy,
+the [public snapshot](./backend.md#publication-and-the-public-snapshot).

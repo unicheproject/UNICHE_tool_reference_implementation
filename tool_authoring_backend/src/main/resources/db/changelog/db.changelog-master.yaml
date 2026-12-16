@@ -1,0 +1,6 @@
+# Schema of the tool's own database. Add a new numbered file for every change; never edit one that
+# has been applied.
+databaseChangeLog:
+  - include:
+      file: 001-projects-and-assets.yaml
+      relativeToChangelogFile: true

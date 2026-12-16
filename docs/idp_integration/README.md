@@ -13,10 +13,10 @@ tokens. [QUICKSTART.md](../../QUICKSTART.md#5-sign-in) shows how to try it.
 |---|---|
 | IdP settings (`IDP_URL`, `IDP_REALM`, `IDP_CLIENT_ID`, `IDP_AUDIENCE`) | `.env`, documented in `.env.example` |
 | How the settings reach each service | `compose.yaml` |
-| Sign-in, tokens, refresh, sign-out | `tool_authoring_frontend/src/auth.ts` |
-| Attaching the token to API calls | `tool_authoring_frontend/src/api.ts` |
+| Sign-in, tokens, refresh, sign-out | `tool_authoring_frontend/src/platform/auth.ts` |
+| Attaching the token to API calls | `tool_authoring_frontend/src/platform/http.ts` |
 | Silent SSO landing page | `tool_authoring_frontend/public/silent-check-sso.html` |
-| Route rules, CORS, resource-server setup | `tool_authoring_backend/.../SecurityConfig.java` |
+| Route rules, CORS, resource-server setup | `tool_authoring_backend/.../platform/security/SecurityConfig.java` |
 | Protected example endpoint | `tool_authoring_backend/.../MeController.java` (`GET /api/v1/me`) |
 | Public example endpoint | `tool_authoring_backend/.../PublicPingController.java` (`GET /api/v1/public/ping`) |
 | Tests against a stand-in IdP | `tool_authoring_backend/src/test/.../ApiSecurityTest.java`, `TestIdp.java` |

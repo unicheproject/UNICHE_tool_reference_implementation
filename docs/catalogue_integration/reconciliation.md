@@ -11,8 +11,9 @@ way that does not have to change.
 Phase 1 is already *correct*: a project deleted in the Portal disappears from the tool's list at
 once and answers `404` on access ([project-lifecycle.md](./project-lifecycle.md#deleted-or-archived-elsewhere)).
 What phase 1 cannot do is clean up after a project **nobody opens again**. Its companion row and
-its stored content stay forever. The sweep reclaims that storage. A delay of minutes is fine,
-because nothing the user can see depends on it.
+its stored content stay forever, and if it was published it stays in the anonymous public view
+until a manager of its organisation next lists or opens it. The sweep reclaims the storage and
+closes that window. A delay of minutes is fine.
 
 ## How it works
 
@@ -70,5 +71,6 @@ Catalogue's maintainers before anything is deleted on that basis.
 
 ## Effect on phase 1
 
-Only one: companion rows are soft-deleted, never removed outright, and stored content is addressed
-by project id. With that, the sweep is an addition and changes nothing that exists.
+Only one, and it is in place: companion rows are soft-deleted, never removed outright, and stored
+content is addressed by project id (`projects/{projectId}/…` and `public/{projectId}` in the
+tool's storage). With that, the sweep is an addition and changes nothing that exists.

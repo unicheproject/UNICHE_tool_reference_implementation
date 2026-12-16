@@ -8,7 +8,8 @@ reference is the Swagger UI:
 (OpenAPI document: https://catalogue.uniche-eccch.eu/v3/api-docs.) This page is a reading guide
 for a tool developer, not a replacement.
 
-**Status: documentation only.**
+**Status: reference.** The "Used for" column says what this tool does with each endpoint; one it
+does not call is marked.
 
 ## Calling convention
 
@@ -25,18 +26,22 @@ for a tool developer, not a replacement.
 
 | Endpoint | Who may call | Used for |
 |---|---|---|
-| `GET /me/authorization` | any user | what the caller manages and is a curator of |
-| `GET /organisations` | any user | organisations visible to the caller; gives names for ids |
-| `GET /organisations/{orgId}/projects` | any user | projects of an organisation the caller can see |
-| `GET /projects/{projectId}` | any user | fetch one project; doubles as the access check |
+| `GET /me/authorization` | any user | whether the caller manages an organisation (`canManage`, publication) |
+| `GET /organisations` | any user | the organisations to choose from |
+| `GET /organisations/{orgId}` | anyone who can see it | its name and `hasImage` |
+| `GET /organisations/{orgId}/image` | anyone who can see it | its image |
+| `GET /organisations/{orgId}/projects` | anyone who can see it | the project list |
+| `GET /projects/{projectId}` | anyone with access | fetch one project; doubles as the access check |
 | `POST /organisations/{orgId}/projects` | manager of the organisation, admin | create a project |
 | `PUT /projects/{projectId}` | manager of the organisation, admin | rename a project |
-| `DELETE /projects/{projectId}` | manager of the organisation, admin | soft-delete a project |
-| `GET /projects/{projectId}/access?subject=` | user or service | point check for another subject |
-| `GET /tools/{slug}` | any user | the registry entry of a tool |
+| `GET /projects/{projectId}/image` | anyone with access | the project's image |
+| `POST`, `DELETE /projects/{projectId}/image` | manager of the organisation, admin | set, remove the image |
+| `DELETE /projects/{projectId}` | manager of the organisation, admin | soft-delete a project (*not called by this tool*) |
+| `GET /projects/{projectId}/access?subject=` | user or service | point check for another subject (*not called*) |
+| `GET /tools/{slug}` | any user | the registry entry of a tool (*not called*) |
 
-The Catalogue has more (invitations, managers, branding images, restore). Those are the Portal's
-business; a tool does not need them.
+The Catalogue has more (invitations, managers, restore). Those are the Portal's business; a tool
+does not need them.
 
 ### `GET /me/authorization`
 
@@ -67,7 +72,7 @@ business; a tool does not need them.
   "slug": "roman-baths-tour",
   "status": "ACTIVE",
   "hasImage": false,
-  "tool": { "id": "<uuid>", "slug": "ref-implementation", "name": "…", "category": "…",
+  "tool": { "id": "<uuid>", "slug": "iguide", "name": "…", "category": "…",
             "baseUrl": "…", "runtimeApiUrl": "…", "status": "ACTIVE" },
   "createdAt": "2026-12-16T10:00:00Z",
   "updatedAt": "2026-12-16T10:00:00Z"
@@ -87,7 +92,7 @@ organisation for a manager, only their own for a curator.
 ### `POST /organisations/{orgId}/projects`
 
 ```json
-{ "name": "Roman baths tour", "slug": "roman-baths-tour", "toolSlug": "ref-implementation" }
+{ "name": "Roman baths tour", "slug": "roman-baths-tour", "toolSlug": "iguide" }
 ```
 
 - All three fields are required. `name` is at most 200 characters; `slug` matches
@@ -104,6 +109,15 @@ organisation for a manager, only their own for a curator.
 ```
 
 Changes the name only. Managers of the organisation and admins; `403` for a curator.
+
+### Images
+
+`GET /organisations/{orgId}/image` and `GET /projects/{projectId}/image` answer the bytes with
+their content type, or `404` when there is none (`hasImage` on the organisation or project says
+so beforehand). `POST /projects/{projectId}/image` takes a multipart form with one part named
+`file`, accepts PNG, JPEG and WebP, and answers the project; `DELETE` removes the image. Like
+every endpoint they need a token, so a browser cannot load them with a plain `<img>`; the tool
+backend proxies them.
 
 ### `DELETE /projects/{projectId}`
 
@@ -129,8 +143,10 @@ present ([reconciliation.md](./reconciliation.md)).
 | `401` | the forwarded token was not accepted: expired, or wrong issuer or audience. Answer `401` so the frontend signs in again. |
 | `403` | the user is known but may not do this (for example a curator deleting). Answer `403` and say so in the UI. |
 | `404` | no access or gone. Answer `404`, and treat a local row for that id as stale. |
-| `409`, `400` | the request was refused (slug taken, invalid name). Pass the message on. |
-| `5xx`, timeout | the Catalogue is unavailable. Answer `502` or `503`; never fall back to "allowed". |
+| `409`, `400`, `413`, `415`, `422` | the request was refused (slug taken, invalid name, unsupported image). Pass the message on. |
+| `5xx`, timeout | the Catalogue is unavailable. Answer `503`; never fall back to "allowed". |
+
+Errors come as `{"code", "message", "correlationId", "details"}`; the tool passes `message` on.
 
 ## Not available yet
 

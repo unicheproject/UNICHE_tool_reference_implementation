@@ -2,7 +2,7 @@
 
 COMPOSE := docker compose
 
-.PHONY: help setup up down clean ps logs smoke backend-test backend-compile
+.PHONY: help setup up down clean ps logs smoke e2e backend-test backend-compile
 
 ## help: list the targets
 help:
@@ -37,6 +37,10 @@ logs:
 ## smoke: check the three URLs and the CORS behaviour of the running stack
 smoke:
 	@./scripts/smoke.sh
+
+## e2e: browser test against the live IdP and Catalogue; needs .env.e2e.local (see QUICKSTART.md)
+e2e:
+	@cd e2e && { [ -d node_modules ] || npm install --silent; } && node run.mjs
 
 ## backend-test: run the backend tests in the running backend container
 backend-test:
