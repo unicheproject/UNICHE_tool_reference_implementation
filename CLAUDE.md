@@ -32,6 +32,13 @@ run and test; keep both current when a command, variable, hostname or port chang
 - The two frontends are kept structurally identical and independent (no shared workspace package).
 - Backend API routes live under `/api/v1`.
 
+## Documentation
+
+- `docs/<integration>/` holds one folder per platform integration (`docs/idp_integration` for the
+  UNICHE IdP). Each document states whether it describes implemented behaviour or a design; update
+  that status line when the implementation lands.
+- The IdP documents stay free of Catalogue topics; those get their own folder.
+
 ## Commits
 
 - Commit messages never carry AI attribution: no `Co-Authored-By` trailer and no "Generated with"

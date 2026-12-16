@@ -32,6 +32,7 @@ compose.override.yaml    local development: dev images, bind-mounted source, hot
 .env.example             every variable, documented; copy to .env
 Makefile                 setup, up, down, clean, ps, logs, smoke, backend-test, backend-compile
 scripts/smoke.sh         checks the URLs and the CORS behaviour of the running stack
+docs/                    integration documentation, one folder per platform integration
 tool_authoring_backend/  Spring Boot application
 tool_authoring_frontend/ Vue application for authors
 tool_experience/         Vue application for the audience
@@ -45,7 +46,8 @@ needs.
 Done: the stack comes up, the three URLs answer, and both frontends reach the database through the
 backend.
 
-Not yet: authentication against the UNICHE IdP, Catalogue integration, database migrations, HTTPS,
+Not yet: authentication against the UNICHE IdP (documented in
+[docs/idp_integration](./docs/idp_integration/README.md), not implemented), Catalogue integration, database migrations, HTTPS,
 production images and CI. The platform contract a tool has to implement (tokens, authorization,
 project lifecycle) is described in the `UNICHEauthoringToolReferenceImplementation` integration
 reference.
