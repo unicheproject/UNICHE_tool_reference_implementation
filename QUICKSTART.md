@@ -130,7 +130,15 @@ The full description is in [docs/idp_integration](./docs/idp_integration/README.
 5. **Deep link.** `http://uniche-tool-authoring.localhost/?project=<uuid>` opens that project,
    through the login page if you are signed out. This is the address the Portal uses.
 
-How it works: [docs/catalogue_integration](./docs/catalogue_integration/README.md).
+How it works, and what to know before running it against the live platform:
+[docs/catalogue_integration](./docs/catalogue_integration/README.md#things-to-know-before-running-it).
+
+```bash
+make catalogue-api-check     # has the Catalogue's API changed since this tool was last adapted to it?
+```
+
+It compares the live OpenAPI document with the copy tracked in
+`docs/catalogue_integration/catalogue-openapi.json` (needs `python3` on the host).
 
 ### End-to-end test
 

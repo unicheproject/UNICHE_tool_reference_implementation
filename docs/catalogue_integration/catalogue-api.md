@@ -5,8 +5,10 @@ reference is the Swagger UI:
 
 **https://catalogue.uniche-eccch.eu/swagger-ui/index.html**
 
-(OpenAPI document: https://catalogue.uniche-eccch.eu/v3/api-docs.) This page is a reading guide
-for a tool developer, not a replacement.
+(OpenAPI document: https://catalogue.uniche-eccch.eu/v3/api-docs; the copy this page was checked
+against is [catalogue-openapi.json](./catalogue-openapi.json), and `make catalogue-api-check` says
+whether the live API has moved on.) This page is a reading guide for a tool developer, not a
+replacement.
 
 **Status: reference.** The "Used for" column says what this tool does with each endpoint; one it
 does not call is marked.

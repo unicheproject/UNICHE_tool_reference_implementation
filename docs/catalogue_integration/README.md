@@ -15,6 +15,7 @@ publication). Deleting a project from the tool and the reconciliation sweep are 
 | [backend.md](./backend.md) | the integration in `tool_authoring_backend`: client, access check, routes, database |
 | [frontend.md](./frontend.md) | what the authoring UI shows, and why the experience app is not involved |
 | [reconciliation.md](./reconciliation.md) | the background sweep for deletions made elsewhere (later phase) |
+| [catalogue-openapi.json](./catalogue-openapi.json) | the Catalogue's OpenAPI document as it was when this integration was last checked against it |
 
 ## The Catalogue
 
@@ -31,6 +32,24 @@ documents explain how a tool *uses* that API; when the two disagree, the Swagger
 this folder needs an update. To try a call there, click **Authorize** and paste an access token.
 
 The Catalogue is a deployed, shared service. A tool never runs its own and never copies its rules.
+
+### Following changes of the API
+
+[`catalogue-openapi.json`](./catalogue-openapi.json) is a tracked copy of the OpenAPI document,
+stored with sorted keys so that a diff shows real changes only. It records which version of the
+API this integration was written and tested against.
+
+```bash
+make catalogue-api-check     # compares the live document with the copy; prints the diff, exits 1 on a change
+make catalogue-api-update    # replaces the copy with the live document
+```
+
+When the check reports a change: read the diff for the endpoints this tool calls
+([catalogue-api.md](./catalogue-api.md#endpoints)), adapt `platform/catalogue` (models, client),
+`StubCatalogue` and these documents, run `make backend-test` and `make e2e`, then update the copy
+and commit it **in the same commit** as the adaptation. A change that touches only endpoints the
+tool does not call needs just the updated copy. Run the check before starting work on the
+integration and whenever the Catalogue announces a release.
 
 ## What the Catalogue owns
 
@@ -140,6 +159,26 @@ Phase 1 is complete and correct on its own. Phase 2 only reclaims storage sooner
 - **Portal links.** The Portal opens a project at its tool's registered `baseUrl` with
   `?project={uuid}`. The tool handles that address, but for `iguide` projects the Portal points at
   iGuide, so the link is tried by typing it.
+
+## Things to know before running it
+
+- **It works on the live Catalogue, as the real iGuide tool.** There is no local or test
+  Catalogue. With `TOOL_SLUG=iguide` the tool lists real iGuide projects, and a project created or
+  renamed here appears in iGuide and in the Portal. This is why the tool has no delete.
+- **`make e2e` leaves two things in the live Catalogue**, once: a project named "Ref-impl e2e
+  test" (slug `ref-impl-e2e-test`) in `E2E_ORGANISATION`, which it reuses and leaves unpublished,
+  and a curator membership of its second test user on that project, made through an invitation the
+  script issues and accepts. It changes no other project. Both are removed in the Portal.
+- **Test credentials** are read from `.env.e2e.local`, which git ignores; only
+  `.env.e2e.example`, without values, is tracked.
+- **A project deleted in the Portal can stay public for a while.** A Catalogue `404` retires the
+  tool's row only when a manager of the organisation (or an admin) is asking
+  ([backend.md](./backend.md#access-check-platformaccess)), so a published project leaves the
+  experience app when a manager next lists the organisation or opens the project, not before.
+  Unpublish before deleting, until the [reconciliation sweep](./reconciliation.md) exists.
+- **`CATALOGUE_BASE_URL` and `TOOL_SLUG` are required.** A `.env` from before the integration
+  lacks them and the backend refuses to start; copy them from `.env.example`.
+- **`make e2e` runs on the host**, not in a container: it needs Node 20 or newer and a Chromium.
 
 ## Known limits
 

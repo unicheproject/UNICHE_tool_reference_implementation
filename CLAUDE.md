@@ -80,6 +80,10 @@ run and test; keep both current when a command, variable, hostname or port chang
   UNICHE IdP). Each document states whether it describes implemented behaviour or a design; update
   that status line when the implementation lands.
 - The IdP documents stay free of Catalogue topics; those live in `docs/catalogue_integration`.
+- `docs/catalogue_integration/catalogue-openapi.json` is a tracked copy of the Catalogue's OpenAPI
+  document. `make catalogue-api-check` diffs it against the live one; run it before working on
+  the Catalogue integration. Update the copy (`make catalogue-api-update`) only in the commit that
+  adapts code and docs to the change. Never edit the file by hand.
 - The Catalogue's API reference is https://catalogue.uniche-eccch.eu/swagger-ui/index.html
   (OpenAPI at `/v3/api-docs`). Check endpoint shapes there before changing the Catalogue docs or
   code; it wins over anything written in this repository.

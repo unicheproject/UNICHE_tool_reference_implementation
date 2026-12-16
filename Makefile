@@ -2,7 +2,7 @@
 
 COMPOSE := docker compose
 
-.PHONY: help setup up down clean ps logs smoke e2e backend-test backend-compile
+.PHONY: help setup up down clean ps logs smoke e2e catalogue-api-check catalogue-api-update backend-test backend-compile
 
 ## help: list the targets
 help:
@@ -33,6 +33,14 @@ ps:
 ## logs: follow the logs; one service with `make logs s=tool_authoring_backend`
 logs:
 	$(COMPOSE) logs -f --tail=100 $(s)
+
+## catalogue-api-check: compare the live Catalogue OpenAPI document with the tracked copy in docs/
+catalogue-api-check:
+	@./scripts/catalogue-api.sh check
+
+## catalogue-api-update: replace the tracked copy with the live document (then review and commit)
+catalogue-api-update:
+	@./scripts/catalogue-api.sh update
 
 ## smoke: check the three URLs and the CORS behaviour of the running stack
 smoke:
