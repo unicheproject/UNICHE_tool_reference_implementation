@@ -10,7 +10,7 @@ decided by the UNICHE Catalogue and is documented separately.
 |---|---|
 | this file | understand the model, the endpoints and the rules that must hold |
 | [keycloak-client-setup.md](./keycloak-client-setup.md) | create and check the `ref-implementation` client in Keycloak |
-| [frontend.md](./frontend.md) | integrate a Vue SPA: sign-in, tokens, refresh, sign-out |
+| [frontend.md](./frontend.md) | integrate the authoring SPA: sign-in, tokens, refresh, sign-out; and what the experience app does instead |
 | [backend.md](./backend.md) | make the Spring Boot backend validate tokens |
 
 ## The IdP
@@ -35,18 +35,21 @@ passwords: it redirects the browser to the IdP and receives tokens.
 
 Three parties take part, and each has one job.
 
-- **The SPA** (`tool_authoring_frontend`, `tool_experience`) is an OIDC **public client**. It sends
-  the user to the IdP, receives tokens through Authorization Code + PKCE, keeps them in memory and
-  attaches the access token to every call to the backend.
+- **The authoring SPA** (`tool_authoring_frontend`) is an OIDC **public client**. It sends the user
+  to the IdP, receives tokens through Authorization Code + PKCE, keeps them in memory and attaches
+  the access token to every call to the backend.
 - **The backend** (`tool_authoring_backend`) is an OAuth2 **resource server**. It never signs
   anyone in and has no client secret. It validates the bearer token on each request, using the
   realm's public keys.
 - **The IdP** authenticates the user and signs the tokens.
 
+`tool_experience` is not one of the parties: it has no sign-in. See
+[Who signs in](#who-signs-in).
+
 ```mermaid
 sequenceDiagram
     actor U as User (browser)
-    participant SPA as Tool SPA (client ref-implementation)
+    participant SPA as Authoring SPA (client ref-implementation)
     participant IdP as Keycloak (realm uniche)
     participant API as Tool backend (resource server)
 
@@ -112,23 +115,26 @@ access decisions from token claims.
    the Catalogue integration and is not part of this step.
 6. **Identity is not authorization.** Being signed in does not make a request allowed.
 
-## One client for two frontends
+## Who signs in
 
-This reference implementation has two SPAs and registers **one** client, `ref-implementation`, with
-the redirect URIs of both. They are two faces of one tool, they call the same backend and they
-need the same audience, so a second client would only duplicate configuration. Single sign-on
-makes the second app sign in without a prompt once the first one has.
+Only authors sign in. The two frontends therefore relate to the IdP differently:
+
+| Frontend | Users | Sign-in | Keycloak client | Backend calls |
+|---|---|---|---|---|
+| `tool_authoring_frontend` | authors | required | `ref-implementation` | with a bearer token |
+| `tool_experience` | the audience | none, and not supported | none | anonymous, public endpoints only |
+
+`tool_experience` does not load an OIDC library, holds no token and is never redirected to the IdP.
+Its origin is registered nowhere in Keycloak. The backend still lists it in `CORS_ALLOWED_ORIGINS`,
+because it calls the API from the browser, but it can reach only the endpoints the backend
+declares public ([backend.md](./backend.md#routes)).
+
+So the tool has exactly **one** client, `ref-implementation`, and it belongs to the authoring
+frontend alone.
 
 The platform's naming convention for a real tool is `<tool>-web` (for example `media-editor-web`).
 A tool built from this template registers its own client under that convention; only the client id
 and the URLs change.
-
-## Open questions
-
-- Does `tool_experience` require sign-in at all? It faces the audience rather than authors. If it
-  ends up anonymous, its redirect URIs come out of the client and it calls only public endpoints.
-- If the two frontends ever need different settings (session behaviour, scopes, consent), they get
-  separate clients.
 
 ## Source
 

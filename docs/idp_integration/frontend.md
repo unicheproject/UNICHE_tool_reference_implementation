@@ -1,7 +1,8 @@
 # Frontend integration (Vue SPA)
 
-How `tool_authoring_frontend` and `tool_experience` sign users in against the UNICHE IdP. Both apps
-use the same client, `ref-implementation`, and the same code.
+How `tool_authoring_frontend` signs authors in against the UNICHE IdP, with the client
+`ref-implementation`. Everything below is about that app, except the last section:
+[`tool_experience`](#tool_experience-no-sign-in) has no sign-in and none of this applies to it.
 
 **Status: design, not implemented.** The platform's existing SPAs (the Portal, the Media Editor)
 already work this way with a thin wrapper around `keycloak-js`; this reference implementation
@@ -48,8 +49,9 @@ const authenticated = await keycloak.init({
 })
 ```
 
-- `check-sso` asks the IdP whether a session exists, without forcing a login. An authoring app
-  that has nothing to show anonymously can use `login-required` instead.
+- `check-sso` asks the IdP whether a session exists, without forcing a login, so the app can show
+  its own sign-in gate. The authoring app has nothing to show anonymously: when the check finds no
+  session, the gate is the whole page.
 - `silentCheckSsoRedirectUri` points at a static page served by the app, `public/silent-check-sso.html`,
   whose only content is:
 
@@ -116,21 +118,40 @@ not say what the user may do; nothing in the token does.
 
 ## Development notes
 
-- The dev origins (`http://uniche-tool-authoring.localhost`, `http://uniche-tool-experience.localhost`)
-  are secure contexts, so the Web Crypto API that PKCE needs is available over plain HTTP.
-- Both origins must be registered on the client, including the port when Traefik is not on 80. See
+- The dev origin (`http://uniche-tool-authoring.localhost`) is a secure context, so the Web Crypto
+  API that PKCE needs is available over plain HTTP.
+- The origin must be registered on the client, including the port when Traefik is not on 80. See
   [keycloak-client-setup.md](./keycloak-client-setup.md).
-- Signing in to one frontend signs the other in on its next load: same client, same IdP session.
+- A user already signed in to another UNICHE application (the Portal, for example) is signed in
+  here without a prompt: same realm, same IdP session.
 
 ## Checks once implemented
 
 1. A fresh browser profile shows the sign-in gate; signing in returns to the same page with a
    clean address bar.
 2. Reloading keeps the user signed in, and nothing is written to local or session storage.
-3. Opening the second frontend signs in without a password prompt.
+3. With a session already open in another UNICHE application, the app signs in without a
+   password prompt.
 4. A backend call carries `Authorization: Bearer …` and succeeds; the same call without the header
    gets `401`.
 5. Leaving the tab open longer than the access token lifetime (about five minutes) and then
    calling the backend still succeeds.
-6. Signing out returns to the app signed out, and the other frontend is signed out on its next
-   load.
+6. Signing out returns to the app signed out.
+
+## `tool_experience`: no sign-in
+
+The experience frontend faces the audience. Its users never log in, and the app does not support
+it:
+
+- no `keycloak-js` dependency, no `silent-check-sso.html`, no `VITE_IDP_URL` / `VITE_REALM` /
+  `VITE_CLIENT_ID`;
+- it calls the backend with plain `fetch`, without an `Authorization` header;
+- it can use only the backend's public endpoints ([backend.md](./backend.md#routes)). A `401`
+  there is a bug in the app or in the route rules, never a cue to redirect anywhere;
+- it never reads or shows a user identity.
+
+The two frontends stay structurally alike in everything else, but the authentication module exists
+in the authoring app only. Do not share an API helper that attaches tokens between them.
+
+Check once implemented: loading the experience app makes no request to `idp.uniche-eccch.eu`, and
+it works in a browser profile that has never signed in.

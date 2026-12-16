@@ -1,7 +1,11 @@
 # Backend integration (Spring Boot resource server)
 
-How `tool_authoring_backend` accepts requests from signed-in users. The backend is an OAuth2
-**resource server**: it validates the bearer token the SPA sends and never takes part in the login.
+How `tool_authoring_backend` accepts requests from signed-in authors, and which requests it serves
+without sign-in. The backend is an OAuth2 **resource server**: it validates the bearer token the
+authoring SPA sends and never takes part in the login.
+
+It has two kinds of callers: `tool_authoring_frontend`, always with a token, and `tool_experience`,
+always without one.
 
 **Status: design, not implemented.**
 
@@ -61,16 +65,26 @@ about which check failed beyond what that header standardises.
 
 ## Routes
 
-| Route | Access |
-|---|---|
-| `/actuator/health` | public (container health check, Traefik) |
-| `/api/v1/ping` | public (connectivity check used by `make smoke`) |
-| everything else under `/api/v1` | a valid token |
-| anything not listed | denied |
+| Route | Access | Caller |
+|---|---|---|
+| `/actuator/health` | public | container health check, Traefik |
+| `/api/v1/ping` | public | connectivity check, `make smoke`, both frontends |
+| `/api/v1/public/**` | public | `tool_experience` |
+| everything else under `/api/v1` | a valid token | `tool_authoring_frontend` |
+| anything not listed | denied | |
+
+The rule is **protected unless declared public**. What the experience app may read lives under one
+prefix, `/api/v1/public/`, so the whole anonymous surface is a single line in the security
+configuration and a new endpoint is protected until someone moves it there on purpose. Endpoints
+under that prefix are read-only and return only what any visitor may see.
+
+A public route does not inspect identity. One consequence is worth knowing: a request that carries
+a bearer token is validated even on a public route, so an expired or malformed token gets `401`
+there too. The experience app sends no token, so it is unaffected.
 
 A first protected endpoint, `GET /api/v1/me`, returns the caller's `sub`, `preferred_username`,
-`email` and `name` straight from the token. It gives the frontends something to call that proves
-the whole login chain, the way `/ping` proves connectivity today.
+`email` and `name` straight from the token. It gives the authoring frontend something to call that
+proves the whole login chain, the way `/ping` proves connectivity today.
 
 The application is stateless: no HTTP session is created and CSRF protection is off, which is
 correct for an API that authenticates by bearer header and uses no cookies.
@@ -108,6 +122,10 @@ header. Two things change when security is added:
 `401` responses must carry the CORS headers too, otherwise the SPA cannot read the status and
 cannot react by signing in again.
 
+Both frontend origins stay in `CORS_ALLOWED_ORIGINS`, the anonymous one included. CORS decides
+which pages may read a response in a browser; it does not decide who is signed in. What keeps the
+experience app out of the authoring endpoints is the token requirement, not CORS.
+
 ## Tests
 
 Token validation is tested without the live IdP:
@@ -118,8 +136,9 @@ Token validation is tested without the live IdP:
   cover signature, issuer, expiry and audience for real.
 - The preflight test from the CORS suite keeps passing with security enabled.
 
-`make smoke` gains two checks: `/api/v1/me` without a token answers `401`, and the `401` still
-carries `Access-Control-Allow-Origin` for an allowed origin.
+`make smoke` gains three checks: `/api/v1/me` without a token answers `401`; that `401` still
+carries `Access-Control-Allow-Origin` for an allowed origin; and a route under `/api/v1/public/`
+answers `200` without a token from the experience origin.
 
 ## Troubleshooting
 

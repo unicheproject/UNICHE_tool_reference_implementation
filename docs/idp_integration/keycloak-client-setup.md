@@ -3,6 +3,9 @@
 How to register the client of this reference implementation in the `uniche` realm of
 https://idp.uniche-eccch.eu/, and how to check it before any code depends on it.
 
+The client serves **`tool_authoring_frontend` only**. `tool_experience` has no sign-in, so its
+hostname appears nowhere in this client.
+
 You need a realm administrator account. Admin console:
 https://idp.uniche-eccch.eu/admin/uniche/console/
 
@@ -19,9 +22,9 @@ https://idp.uniche-eccch.eu/admin/uniche/console/
 | Implicit flow | Off |
 | Service accounts roles | Off (not available for a public client) |
 | Root URL, Home URL | empty |
-| Valid redirect URIs | one `<origin>/*` per frontend origin, see below |
+| Valid redirect URIs | `<authoring origin>/*`, see below |
 | Valid post logout redirect URIs | `+` |
-| Web origins | one `<origin>` per frontend origin, see below |
+| Web origins | `<authoring origin>`, see below |
 | Proof Key for Code Exchange Code Challenge Method | **S256** (Advanced tab) |
 | Default client scopes | must include `uniche-platform-audience` |
 | Consent required | Off |
@@ -39,18 +42,18 @@ miss: **PKCE S256** on the Advanced tab, and the **`uniche-platform-audience`** 
   description are free text, for example "UNICHE tool reference implementation".
 - **Capability config**: Client authentication **Off**, Authorization **Off**. Under
   Authentication flow tick only **Standard flow**; untick Direct access grants.
-- **Login settings**: leave Root URL and Home URL empty (two applications share the client, so
-  there is no single home). Fill in the three URL lists below. Save.
+- **Login settings**: leave Root URL and Home URL empty (the client will hold a development and a
+  production origin, so there is no single home). Fill in the three URL lists below. Save.
 
 ### 2. URLs for development
 
-The development origins are the Traefik hostnames from `.env`, over plain HTTP on port 80:
+The development origin is the authoring frontend's Traefik hostname from `.env` (`AUTHORING_HOST`),
+over plain HTTP on port 80:
 
 **Valid redirect URIs**
 
 ```
 http://uniche-tool-authoring.localhost/*
-http://uniche-tool-experience.localhost/*
 ```
 
 **Valid post logout redirect URIs**
@@ -63,7 +66,6 @@ http://uniche-tool-experience.localhost/*
 
 ```
 http://uniche-tool-authoring.localhost
-http://uniche-tool-experience.localhost
 ```
 
 What each list does, and the rules that bite:
@@ -86,13 +88,17 @@ part of the origin and has to be registered as well:
 
 ```
 http://uniche-tool-authoring.localhost:8088/*
-http://uniche-tool-experience.localhost:8088/*
 ```
 
-with the matching two entries under Web origins. Register only the ports the team actually uses.
+with the matching entry, `http://uniche-tool-authoring.localhost:8088`, under Web origins. Register
+only the ports the team actually uses.
 
-The backend host (`uniche-tool-authoring-api.localhost`) appears in **none** of these lists. The
-browser is never redirected to it, and it does not call Keycloak from a browser.
+Two hosts of the stack appear in **none** of these lists:
+
+- the backend (`uniche-tool-authoring-api.localhost`): the browser is never redirected to it, and
+  it does not call Keycloak from a browser;
+- the experience frontend (`uniche-tool-experience.localhost`): it has no sign-in. Registering it
+  would only widen where the IdP is willing to send authorization codes.
 
 Plain `http://` is fine for these hosts: browsers treat `*.localhost` as a secure context, which
 the PKCE code in the browser requires, and the IdP itself is always reached over HTTPS.
@@ -122,9 +128,7 @@ Add each deployed origin the same way when it exists, over HTTPS:
 
 ```
 Valid redirect URIs   https://<authoring host>/*
-                      https://<experience host>/*
 Web origins           https://<authoring host>
-                      https://<experience host>
 ```
 
 Development and production origins can live on the same client, as they do for the realm's other
@@ -136,8 +140,9 @@ The realm is kept as code in the `UNICHEidp` repository (`realm/uniche-realm.jso
 created by hand in the console exists only in the running Keycloak until it is exported there.
 Tell whoever owns that repository that `ref-implementation` was added, so the next realm import
 does not drop it. That repository also has `scripts/add-tool-client.sh`, which creates a client
-from the same template (public, PKCE S256, post logout `+`, audience scope) for one base URL; this
-client needs two, so the second redirect URI and web origin are added afterwards.
+from the same template (public, PKCE S256, post logout `+`, audience scope) for one base URL:
+`./scripts/add-tool-client.sh ref-implementation http://uniche-tool-authoring.localhost` produces
+the client described here.
 
 ## Check the client before writing code
 
@@ -166,9 +171,11 @@ https://idp.uniche-eccch.eu/realms/uniche/protocol/openid-connect/auth?client_id
   and port character by character.
 - "Client not found": wrong realm or a typo in the client id.
 
-Repeat with `uniche-tool-experience.localhost`. Removing the two `code_challenge` parameters must
-produce an error about a missing code challenge; if the login page appears instead, PKCE S256 is
-not enforced (step 3).
+Removing the two `code_challenge` parameters must produce an error about a missing code challenge;
+if the login page appears instead, PKCE S256 is not enforced (step 3).
+
+Replacing the host in `redirect_uri` with `uniche-tool-experience.localhost` must produce "Invalid
+parameter: redirect_uri": the experience frontend is deliberately not registered.
 
 ## Troubleshooting
 

@@ -29,7 +29,9 @@ run and test; keep both current when a command, variable, hostname or port chang
   Required backend settings have no defaults: the application must refuse to start without them.
 - CORS lives in the backend (`CorsConfig`), driven by `CORS_ALLOWED_ORIGINS`; exact origins, no
   wildcard.
-- The two frontends are kept structurally identical and independent (no shared workspace package).
+- The two frontends are kept structurally alike and independent (no shared workspace package).
+- Only `tool_authoring_frontend` signs users in (Keycloak client `ref-implementation`).
+  `tool_experience` is anonymous: no OIDC library, no token, public backend endpoints only.
 - Backend API routes live under `/api/v1`.
 
 ## Documentation

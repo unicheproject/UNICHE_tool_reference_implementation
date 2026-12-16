@@ -11,8 +11,8 @@ To run it, follow [QUICKSTART.md](./QUICKSTART.md): `make up`, then open the URL
 |---|---|---|
 | `traefik` | Reverse proxy; the only published port | http://traefik.localhost/dashboard/ |
 | `tool_authoring_backend` | Spring Boot 4, Java 21, Maven | http://uniche-tool-authoring-api.localhost |
-| `tool_authoring_frontend` | Vue 3, Vite, TypeScript, pnpm | http://uniche-tool-authoring.localhost |
-| `tool_experience` | Vue 3, Vite, TypeScript, pnpm | http://uniche-tool-experience.localhost |
+| `tool_authoring_frontend` | Vue 3, Vite, TypeScript, pnpm; for authors, who will sign in | http://uniche-tool-authoring.localhost |
+| `tool_experience` | Vue 3, Vite, TypeScript, pnpm; for the audience, anonymous | http://uniche-tool-experience.localhost |
 | `tool_db` | PostgreSQL 18 | not routed; `localhost:5432` in development |
 
 ```
