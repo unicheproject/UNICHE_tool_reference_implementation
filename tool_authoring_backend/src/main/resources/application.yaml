@@ -6,6 +6,15 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # No defaults on purpose: a backend that trusts the wrong issuer looks healthy while it
+          # accepts the wrong users. The value must equal the token's `iss` claim byte for byte.
+          issuer-uri: ${IDP_ISSUER_URI}
+          # A token is accepted only if its `aud` claim contains this audience.
+          audiences: ${REQUIRED_AUDIENCE}
 
 server:
   # The backend sits behind Traefik: build links and redirects from X-Forwarded-* headers.

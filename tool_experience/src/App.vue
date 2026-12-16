@@ -34,7 +34,9 @@ onMounted(callBackend)
       <dt>This origin</dt>
       <dd><code>{{ origin }}</code></dd>
       <dt>Backend API</dt>
-      <dd><code>{{ apiBaseUrl }}</code></dd>
+      <dd><code>{{ apiBaseUrl }}/public</code></dd>
+      <dt>Sign-in</dt>
+      <dd>none: this app is anonymous</dd>
     </dl>
 
     <button type="button" :disabled="loading" @click="callBackend">

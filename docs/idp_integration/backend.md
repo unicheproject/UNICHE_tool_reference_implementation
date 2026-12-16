@@ -7,7 +7,8 @@ authoring SPA sends and never takes part in the login.
 It has two kinds of callers: `tool_authoring_frontend`, always with a token, and `tool_experience`,
 always without one.
 
-**Status: design, not implemented.**
+**Status: implemented** in `SecurityConfig.java` (route rules, CORS, resource server),
+`MeController.java` and `PublicPingController.java`, with the settings in `application.yaml`.
 
 ## What the backend does not need
 
@@ -20,13 +21,16 @@ That belongs to the Catalogue integration and is out of scope here.
 
 ## Configuration
 
+The backend reads two environment variables:
+
 | Variable | Value | Notes |
 |---|---|---|
 | `IDP_ISSUER_URI` | `https://idp.uniche-eccch.eu/realms/uniche` | required, no default; no trailing slash |
-| `REQUIRED_AUDIENCE` | `uniche-platform` | the audience every platform token carries |
+| `REQUIRED_AUDIENCE` | `uniche-platform` | required; the audience every platform token carries |
 
-Both go into `.env.example` and reach the backend through compose, like the database settings.
-`IDP_ISSUER_URI` has no default on purpose: a backend that silently trusts the wrong issuer looks
+Compose builds them from `.env`: `IDP_ISSUER_URI` is `${IDP_URL}/realms/${IDP_REALM}`, the same two
+values the authoring frontend receives, and `REQUIRED_AUDIENCE` is `${IDP_AUDIENCE}`. Neither has a
+default in the application on purpose: a backend that silently trusts the wrong issuer looks
 healthy while it accepts the wrong users, so it must refuse to start instead.
 
 They map onto Spring Security's resource-server properties:
@@ -43,7 +47,9 @@ spring:
 
 From the issuer, Spring reads the discovery document and finds the JWKS URI
 (`{issuer}/protocol/openid-connect/certs`) by itself. The backend container therefore needs
-outbound HTTPS access to `idp.uniche-eccch.eu`.
+outbound HTTPS access to `idp.uniche-eccch.eu`. The lookup happens on the first request that
+carries a token, not at startup, so the backend starts and serves public routes even while the IdP
+is unreachable.
 
 ## Validation
 
@@ -60,18 +66,20 @@ The audience check is the one frameworks do not perform unless told to, and the 
 token issued for some unrelated client of the same realm from being accepted here. Setting
 `audiences` enables it.
 
-A request that fails any check gets `401` with a `WWW-Authenticate: Bearer` header and no detail
-about which check failed beyond what that header standardises.
+A request that fails any check gets `401` with a `WWW-Authenticate: Bearer` header; its
+`error_description` names the failed check, which is the first place to look when a token is
+rejected.
 
 ## Routes
 
 | Route | Access | Caller |
 |---|---|---|
 | `/actuator/health` | public | container health check, Traefik |
-| `/api/v1/ping` | public | connectivity check, `make smoke`, both frontends |
-| `/api/v1/public/**` | public | `tool_experience` |
+| `/api/v1/public/**` | public | `tool_experience`; also `make smoke` and the authoring frontend's connectivity check |
 | everything else under `/api/v1` | a valid token | `tool_authoring_frontend` |
 | anything not listed | denied | |
+
+Today the public prefix holds one endpoint, `GET /api/v1/public/ping`.
 
 The rule is **protected unless declared public**. What the experience app may read lives under one
 prefix, `/api/v1/public/`, so the whole anonymous surface is a single line in the security
@@ -128,17 +136,22 @@ experience app out of the authoring endpoints is the token requirement, not CORS
 
 ## Tests
 
-Token validation is tested without the live IdP:
+`ApiSecurityTest` (`make backend-test`) runs the web layer with its real security and the real JWT
+decoder, without the live IdP. `TestIdp` stands in for Keycloak: it generates an RSA key, serves
+the JWKS over HTTP on a local port and signs tokens shaped like the realm's. The test covers:
 
-- Slice tests use Spring Security's test support to supply a JWT with chosen claims: valid token
-  accepted, no token `401`, wrong audience `401`, public routes reachable without a token.
-- One test runs the real decoder against a locally generated key pair and a stub JWKS endpoint, to
-  cover signature, issuer, expiry and audience for real.
-- The preflight test from the CORS suite keeps passing with security enabled.
+- a valid token is accepted and `/me` returns the identity from its claims;
+- no token, a token without the `uniche-platform` audience, a token whose issuer differs by a
+  trailing slash, an expired token and a token signed by an unknown key are each answered `401`;
+- the public route needs no token, and a path outside the declared routes is denied;
+- CORS: both origins may read the public route, an unknown origin is refused, a preflight of a
+  protected route passes without a token, and a `401` still carries the CORS headers.
 
-`make smoke` gains three checks: `/api/v1/me` without a token answers `401`; that `401` still
-carries `Access-Control-Allow-Origin` for an allowed origin; and a route under `/api/v1/public/`
-answers `200` without a token from the experience origin.
+`make smoke` checks the running stack: `/api/v1/me` answers `401` without a token and with a
+malformed one, an unknown `/api/v1` route is protected by default, the `401` carries
+`Access-Control-Allow-Origin`, the preflight passes, and the IdP's discovery document reports
+exactly the configured issuer. It cannot sign in; the accepted-token path on the live IdP is
+checked in the browser ([QUICKSTART.md](../../QUICKSTART.md#5-sign-in)).
 
 ## Troubleshooting
 

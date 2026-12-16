@@ -1,4 +1,4 @@
-# Keycloak client setup: `ref-implementation`
+# Keycloak client setup: `ref-implementation-web`
 
 How to register the client of this reference implementation in the `uniche` realm of
 https://idp.uniche-eccch.eu/, and how to check it before any code depends on it.
@@ -14,7 +14,7 @@ https://idp.uniche-eccch.eu/admin/uniche/console/
 | Setting | Value |
 |---|---|
 | Client type | OpenID Connect |
-| Client ID | `ref-implementation` |
+| Client ID | `ref-implementation-web` |
 | Client authentication | **Off** (public client) |
 | Authorization | Off |
 | Standard flow | **On** |
@@ -29,8 +29,9 @@ https://idp.uniche-eccch.eu/admin/uniche/console/
 | Default client scopes | must include `uniche-platform-audience` |
 | Consent required | Off |
 
-In short: Standard flow on, client authentication off, `+` for post logout. Two things are easy to
-miss: **PKCE S256** on the Advanced tab, and the **`uniche-platform-audience`** default scope.
+In short: Standard flow on, client authentication off, `+` for post logout. Three things are easy
+to miss: **PKCE S256** on the Advanced tab, the **`uniche-platform-audience`** default scope, and
+the realm's **`frame-ancestors`** policy, which is not a client setting at all (step 5).
 
 ## Steps in the admin console
 
@@ -38,7 +39,7 @@ miss: **PKCE S256** on the Advanced tab, and the **`uniche-platform-audience`** 
 
 *Clients → Create client.*
 
-- **General settings**: Client type `OpenID Connect`, Client ID `ref-implementation`. Name and
+- **General settings**: Client type `OpenID Connect`, Client ID `ref-implementation-web`. Name and
   description are free text, for example "UNICHE tool reference implementation".
 - **Capability config**: Client authentication **Off**, Authorization **Off**. Under
   Authentication flow tick only **Standard flow**; untick Direct access grants.
@@ -105,7 +106,7 @@ the PKCE code in the browser requires, and the IdP itself is always reached over
 
 ### 3. PKCE
 
-*Clients → ref-implementation → Advanced → Advanced settings →* **Proof Key for Code Exchange Code
+*Clients → ref-implementation-web → Advanced → Advanced settings →* **Proof Key for Code Exchange Code
 Challenge Method**: `S256`. Save.
 
 With this set, Keycloak refuses an authorization request without a PKCE challenge, instead of
@@ -113,7 +114,7 @@ merely accepting one when the SPA happens to send it.
 
 ### 4. Client scopes
 
-*Clients → ref-implementation → Client scopes.*
+*Clients → ref-implementation-web → Client scopes.*
 
 - `uniche-platform-audience` must be listed with Assigned type **Default**. It is a realm default,
   so a client created in the console normally has it already; if it is missing or Optional, add it
@@ -122,7 +123,34 @@ merely accepting one when the SPA happens to send it.
 - Remove `roles`. The platform keeps roles out of tokens; authorization does not come from claims.
 - Do not add mappers for roles, groups, memberships or admin flags.
 
-### 5. Staging and production
+### 5. Realm: allow the origin to frame the IdP
+
+This one is a **realm** setting, shared by every client:
+*Realm settings → Security defenses → Headers → Content-Security-Policy.*
+
+The realm sends a `frame-ancestors` directive that lists, origin by origin, which sites may load
+Keycloak pages in an iframe. The silent SSO check of the SPA is exactly that: a hidden iframe
+pointing at the IdP. Append the authoring origin to the existing list, leaving every other entry
+in place:
+
+```
+frame-ancestors 'self' … http://uniche-tool-authoring.localhost;
+```
+
+Add the port variant too if one is in use, and the production origin when it exists.
+
+Until the origin is listed, the browser blocks the iframe and logs
+
+```
+Framing 'https://idp.uniche-eccch.eu/' violates the following Content Security Policy directive: "frame-ancestors …"
+```
+
+Sign-in by redirect is not affected, so the application still works: it waits three seconds for
+the silent check, shows a hint, and the user signs in with the button. What is lost is the
+automatic sign-in on page load, which matters on every reload because tokens are kept in memory
+only. The experience origin is not added: it never frames the IdP.
+
+### 6. Staging and production
 
 Add each deployed origin the same way when it exists, over HTTPS:
 
@@ -138,22 +166,22 @@ tools.
 
 The realm is kept as code in the `UNICHEidp` repository (`realm/uniche-realm.json`). A client
 created by hand in the console exists only in the running Keycloak until it is exported there.
-Tell whoever owns that repository that `ref-implementation` was added, so the next realm import
+Tell whoever owns that repository that `ref-implementation-web` was added, so the next realm import
 does not drop it. That repository also has `scripts/add-tool-client.sh`, which creates a client
 from the same template (public, PKCE S256, post logout `+`, audience scope) for one base URL:
-`./scripts/add-tool-client.sh ref-implementation http://uniche-tool-authoring.localhost` produces
+`./scripts/add-tool-client.sh ref-implementation-web http://uniche-tool-authoring.localhost` produces
 the client described here.
 
 ## Check the client before writing code
 
 ### The token has the right audience
 
-*Clients → ref-implementation → Client scopes → Evaluate.* Pick a user, then open **Generated
+*Clients → ref-implementation-web → Client scopes → Evaluate.* Pick a user, then open **Generated
 access token**. Confirm:
 
 - `"iss": "https://idp.uniche-eccch.eu/realms/uniche"`
 - `"aud"` contains `"uniche-platform"`
-- `"azp": "ref-implementation"`
+- `"azp": "ref-implementation-web"`
 - no `realm_access` and no `resource_access` (roles are out)
 
 ### The redirect URI is accepted
@@ -161,7 +189,7 @@ access token**. Confirm:
 Open this in a browser (one line):
 
 ```
-https://idp.uniche-eccch.eu/realms/uniche/protocol/openid-connect/auth?client_id=ref-implementation&response_type=code&scope=openid&redirect_uri=http%3A%2F%2Funiche-tool-authoring.localhost%2F&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
+https://idp.uniche-eccch.eu/realms/uniche/protocol/openid-connect/auth?client_id=ref-implementation-web&response_type=code&scope=openid&redirect_uri=http%3A%2F%2Funiche-tool-authoring.localhost%2F&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
 ```
 
 - The Keycloak login page appears: the client exists and the redirect URI is valid. After login
@@ -177,12 +205,19 @@ if the login page appears instead, PKCE S256 is not enforced (step 3).
 Replacing the host in `redirect_uri` with `uniche-tool-experience.localhost` must produce "Invalid
 parameter: redirect_uri": the experience frontend is deliberately not registered.
 
+### Silent SSO is allowed
+
+Sign in to the authoring frontend, then reload the page. It must come back signed in within a
+second, with no hint about the silent check and no `frame-ancestors` error in the browser console.
+If it comes back signed out after three seconds, step 5 is missing.
+
 ## Troubleshooting
 
 | Symptom | Cause |
 |---|---|
+| Signed out after every reload, `frame-ancestors` error in the console | the origin is missing from the realm's Content-Security-Policy (step 5) |
 | "Invalid parameter: redirect_uri" | origin not registered, a port is missing, or `https` instead of `http` |
 | Login works, then a CORS error on `/token` | Web origins is missing the origin, or has a trailing slash or a path |
 | Backend answers 401 to a fresh token | `aud` lacks `uniche-platform` (scope not Default), or the issuer strings differ |
 | "Invalid redirect uri" on sign-out | Valid post logout redirect URIs is empty instead of `+` |
-| Silent SSO never finds the session | see third-party cookies in [frontend.md](./frontend.md) |
+| Silent SSO never finds the session, no console error | third-party cookies are blocked; see [frontend.md](./frontend.md#third-party-cookies) |

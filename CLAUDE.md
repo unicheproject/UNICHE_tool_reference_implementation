@@ -30,9 +30,16 @@ run and test; keep both current when a command, variable, hostname or port chang
 - CORS lives in the backend (`CorsConfig`), driven by `CORS_ALLOWED_ORIGINS`; exact origins, no
   wildcard.
 - The two frontends are kept structurally alike and independent (no shared workspace package).
-- Only `tool_authoring_frontend` signs users in (Keycloak client `ref-implementation`).
+- Only `tool_authoring_frontend` signs users in (Keycloak client `ref-implementation-web`).
   `tool_experience` is anonymous: no OIDC library, no token, public backend endpoints only.
-- Backend API routes live under `/api/v1`.
+- Backend API routes live under `/api/v1` and are protected unless declared public. The only
+  anonymous prefix is `/api/v1/public/`; every endpoint `tool_experience` calls goes there.
+- The backend is a resource server only: no Keycloak client, no secret, no session. Its issuer is
+  derived in `compose.yaml` from the same `IDP_URL` and `IDP_REALM` the authoring frontend gets;
+  never configure the two sides separately.
+- Tokens stay in memory in the browser, never in web storage.
+- Backend security tests use `TestIdp` (local key and JWKS) and the real decoder; they must not
+  need the live IdP.
 
 ## Documentation
 

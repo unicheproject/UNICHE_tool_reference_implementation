@@ -8,10 +8,16 @@ export interface Ping {
   database: string
 }
 
-export async function ping(): Promise<Ping> {
-  const response = await fetch(`${apiBaseUrl}/ping`)
+// This app is anonymous: it has no sign-in and sends no token, so it can use only the endpoints
+// under /public. A 401 here is a bug, never a cue to redirect anywhere.
+async function getPublic<T>(path: string): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}/public${path}`)
   if (!response.ok) {
     throw new Error(`${response.status} ${response.statusText}`)
   }
   return response.json()
+}
+
+export function ping(): Promise<Ping> {
+  return getPublic<Ping>('/ping')
 }

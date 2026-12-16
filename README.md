@@ -24,6 +24,11 @@ browser ──▶ traefik :80 ──┬─▶ tool_authoring_frontend   (Vite de
 Both frontends call the backend from the browser. They are different origins from the API, so the
 backend carries an explicit CORS allow-list (`CORS_ALLOWED_ORIGINS`).
 
+Authors sign in to `tool_authoring_frontend` through the UNICHE IdP (Keycloak, OIDC with PKCE), and
+the backend validates their bearer tokens as an OAuth2 resource server. `tool_experience` is
+anonymous and can reach only `/api/v1/public/**`. Details:
+[docs/idp_integration](./docs/idp_integration/README.md).
+
 ## Layout
 
 ```
@@ -43,11 +48,10 @@ needs.
 
 ## Scope
 
-Done: the stack comes up, the three URLs answer, and both frontends reach the database through the
-backend.
+Done: the stack comes up, the three URLs answer, both frontends reach the database through the
+backend, authors sign in against the UNICHE IdP and the backend validates their tokens.
 
-Not yet: authentication against the UNICHE IdP (documented in
-[docs/idp_integration](./docs/idp_integration/README.md), not implemented), Catalogue integration, database migrations, HTTPS,
+Not yet: Catalogue integration (what a signed-in user may do), database migrations, HTTPS,
 production images and CI. The platform contract a tool has to implement (tokens, authorization,
 project lifecycle) is described in the `UNICHEauthoringToolReferenceImplementation` integration
 reference.

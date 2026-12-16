@@ -9,18 +9,18 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Connectivity check for the whole chain: browser, Traefik, this backend, the database. It asks the
- * database for its version so that an answer proves the last hop too.
+ * Anonymous connectivity check for the whole chain: browser, Traefik, this backend, the database.
+ * It asks the database for its version so that an answer proves the last hop too.
  */
 @RestController
-@RequestMapping("/api/v1")
-class PingController {
+@RequestMapping("/api/v1/public")
+class PublicPingController {
 
 	private final JdbcClient jdbc;
 
 	private final String service;
 
-	PingController(JdbcClient jdbc, @Value("${spring.application.name}") String service) {
+	PublicPingController(JdbcClient jdbc, @Value("${spring.application.name}") String service) {
 		this.jdbc = jdbc;
 		this.service = service;
 	}

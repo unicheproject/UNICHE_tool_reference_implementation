@@ -33,6 +33,8 @@ services:
       DB_URL: jdbc:postgresql://tool_db:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
       DB_USERNAME: ${DB_USERNAME:?set DB_USERNAME in .env}
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      IDP_ISSUER_URI: "${IDP_URL:?set IDP_URL in .env}/realms/${IDP_REALM:?set IDP_REALM in .env}"
+      REQUIRED_AUDIENCE: ${IDP_AUDIENCE:?set IDP_AUDIENCE in .env}
       # The two frontends are different origins from the API, so the browser needs CORS.
       CORS_ALLOWED_ORIGINS: "http://${AUTHORING_HOST}${URL_PORT_SUFFIX:-},http://${EXPERIENCE_HOST}${URL_PORT_SUFFIX:-}"
     depends_on:
@@ -45,9 +47,13 @@ services:
       traefik.http.services.tool-authoring-api.loadbalancer.server.port: "8080"
     restart: unless-stopped
 
+  # Authors sign in here: it is the only frontend that talks to the IdP.
   tool_authoring_frontend:
-    environment: &frontend-env
+    environment:
       VITE_API_BASE_URL: "http://${AUTHORING_API_HOST}${URL_PORT_SUFFIX:-}/api/v1"
+      VITE_IDP_URL: ${IDP_URL:?set IDP_URL in .env}
+      VITE_REALM: ${IDP_REALM:?set IDP_REALM in .env}
+      VITE_CLIENT_ID: ${IDP_CLIENT_ID:?set IDP_CLIENT_ID in .env}
     labels:
       traefik.enable: "true"
       traefik.http.routers.tool-authoring.rule: "Host(`${AUTHORING_HOST}`)"
@@ -55,8 +61,10 @@ services:
       traefik.http.services.tool-authoring.loadbalancer.server.port: "5173"
     restart: unless-stopped
 
+  # Anonymous: no IdP settings, and it calls only /api/v1/public/** of the backend.
   tool_experience:
-    environment: *frontend-env
+    environment:
+      VITE_API_BASE_URL: "http://${AUTHORING_API_HOST}${URL_PORT_SUFFIX:-}/api/v1"
     labels:
       traefik.enable: "true"
       traefik.http.routers.tool-experience.rule: "Host(`${EXPERIENCE_HOST}`)"

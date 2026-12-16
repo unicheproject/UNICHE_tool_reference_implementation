@@ -1,0 +1,9 @@
+<!doctype html>
+<html>
+  <body>
+    <!-- Target of the hidden iframe keycloak-js uses for the silent SSO check (see src/auth.ts). -->
+    <script>
+      parent.postMessage(location.href, location.origin)
+    </script>
+  </body>
+</html>

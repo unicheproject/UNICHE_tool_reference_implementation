@@ -5,6 +5,6 @@ this reference implementation meets it.
 
 | Folder | Integration | Status |
 |---|---|---|
-| [`idp_integration/`](./idp_integration/README.md) | Sign-in and token validation against the UNICHE IdP (Keycloak, OIDC) | documented, not implemented |
+| [`idp_integration/`](./idp_integration/README.md) | Sign-in and token validation against the UNICHE IdP (Keycloak, OIDC) | implemented |
 
 Integration with the UNICHE Catalogue (authorization, projects) gets its own folder later.

@@ -2,7 +2,10 @@
 # Smoke test of the running stack, through Traefik:
 #   1. the three public URLs answer;
 #   2. the backend allows the two frontend origins and nothing else (CORS);
-#   3. the ping reaches the database.
+#   3. the public ping reaches the database;
+#   4. protected routes refuse a request without a valid token.
+#
+# It does not sign in: that needs a real user and a browser (QUICKSTART.md, "Sign in").
 #
 # Requests go to 127.0.0.1 with an explicit Host header, so the result does not depend on how
 # this machine resolves *.localhost.
@@ -40,24 +43,38 @@ for pair in "tool_authoring_frontend=${AUTHORING_HOST}" "tool_experience=${EXPER
 done
 
 echo "Backend"
-body="$(curl -s -m 10 -H "Host: ${AUTHORING_API_HOST}" -w '\n%{http_code}' "${base}/api/v1/ping")"
-check "${api_origin}/api/v1/ping answers 200" "${body##*$'\n'}" "200"
+body="$(curl -s -m 10 -H "Host: ${AUTHORING_API_HOST}" -w '\n%{http_code}' "${base}/api/v1/public/ping")"
+check "${api_origin}/api/v1/public/ping answers 200 without a token" "${body##*$'\n'}" "200"
 if grep -q '"database":"PostgreSQL' <<<"$body"; then pass "ping reports the PostgreSQL version"; else fail "ping does not report a PostgreSQL version: ${body%$'\n'*}"; fi
 status="$(curl -s -m 10 -o /dev/null -H "Host: ${AUTHORING_API_HOST}" -w '%{http_code}' "${base}/actuator/health")"
 check "actuator health answers 200" "$status" "200"
 
+echo "Authentication"
+api() { curl -s -m 10 -o /dev/null -H "Host: ${AUTHORING_API_HOST}" "$@"; }
+check "/api/v1/me without a token answers 401" "$(api -w '%{http_code}' "${base}/api/v1/me")" "401"
+check "/api/v1/me with a malformed token answers 401" "$(api -w '%{http_code}' -H 'Authorization: Bearer not-a-token' "${base}/api/v1/me")" "401"
+check "an unknown /api/v1 route is protected by default" "$(api -w '%{http_code}' "${base}/api/v1/does-not-exist")" "401"
+headers="$(api -D - -H "Origin: ${authoring_origin}" "${base}/api/v1/me")"
+check "the 401 is readable by the authoring frontend (CORS headers present)" "$(header access-control-allow-origin <<<"$headers")" "$authoring_origin"
+headers="$(api -D - -X OPTIONS -H "Origin: ${authoring_origin}" -H 'Access-Control-Request-Method: GET' \
+  -H 'Access-Control-Request-Headers: authorization' -w 'status: %{http_code}\n' "${base}/api/v1/me")"
+check "preflight of a protected route passes without a token" "$(header status <<<"$headers")" "200"
+issuer="${IDP_URL}/realms/${IDP_REALM}"
+discovered="$(curl -s -m 10 "${issuer}/.well-known/openid-configuration" | grep -o '"issuer":"[^"]*"' | cut -d'"' -f4)"
+check "the IdP reports the configured issuer" "$discovered" "$issuer"
+
 echo "CORS"
 for origin in "$authoring_origin" "$experience_origin"; do
-  headers="$(curl -s -m 10 -o /dev/null -D - -H "Host: ${AUTHORING_API_HOST}" -H "Origin: ${origin}" "${base}/api/v1/ping")"
+  headers="$(curl -s -m 10 -o /dev/null -D - -H "Host: ${AUTHORING_API_HOST}" -H "Origin: ${origin}" "${base}/api/v1/public/ping")"
   check "GET from ${origin} is allowed" "$(header access-control-allow-origin <<<"$headers")" "$origin"
 
   headers="$(curl -s -m 10 -o /dev/null -D - -X OPTIONS -H "Host: ${AUTHORING_API_HOST}" -H "Origin: ${origin}" \
-    -H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: authorization' "${base}/api/v1/ping")"
+    -H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: authorization' "${base}/api/v1/public/ping")"
   check "preflight from ${origin} is allowed" "$(header access-control-allow-origin <<<"$headers")" "$origin"
   check "preflight from ${origin} allows Authorization" "$(header access-control-allow-headers <<<"$headers")" "authorization"
 done
 
-headers="$(curl -s -m 10 -o /dev/null -D - -w 'status: %{http_code}\n' -H "Host: ${AUTHORING_API_HOST}" -H 'Origin: http://evil.localhost' "${base}/api/v1/ping")"
+headers="$(curl -s -m 10 -o /dev/null -D - -w 'status: %{http_code}\n' -H "Host: ${AUTHORING_API_HOST}" -H 'Origin: http://evil.localhost' "${base}/api/v1/public/ping")"
 check "GET from an unknown origin is rejected" "$(header status <<<"$headers")" "403"
 check "unknown origin gets no allow-origin header" "$(header access-control-allow-origin <<<"$headers")" ""
 

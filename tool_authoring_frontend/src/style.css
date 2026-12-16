@@ -65,3 +65,17 @@ section {
   border-color: #c62828;
   background: #c6282818;
 }
+
+.neutral {
+  border-color: #607d8b;
+  background: #607d8b18;
+}
+
+.group {
+  margin-top: 2rem;
+}
+
+.hint {
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
