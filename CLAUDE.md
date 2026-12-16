@@ -1,0 +1,33 @@
+# UNICHE tool reference implementation
+
+Template monorepo for UNICHE tools. Read README.md for the components and QUICKSTART.md for how to
+run and test; keep both current when a command, variable, hostname or port changes.
+
+## Commands
+
+- `make up` / `make down` / `make clean`: start (build, wait for health), stop, stop and drop volumes.
+- `make smoke`: URL and CORS checks against the running stack. Run it after any change to compose,
+  routing, CORS or the ping endpoint.
+- `make backend-test`: backend tests, inside the backend container.
+- `make backend-compile`: recompile so that devtools restarts the backend.
+- Frontend type-check and build: `docker compose exec tool_experience pnpm build` (same for
+  `tool_authoring_frontend`); delete the resulting `dist/`.
+
+## Conventions
+
+- Everything runs in containers. The dev images hold only a toolchain; source is bind-mounted and
+  the containers run as `HOST_UID:HOST_GID`.
+- `compose.yaml` holds topology only. Anything specific to local development (build targets, bind
+  mounts, published debug ports, the Traefik dashboard) goes in `compose.override.yaml`. Production
+  images and `compose.prod.yaml` arrive with CI.
+- Traefik is the only service that publishes a port. Its static configuration is environment
+  variables, never `command` flags: Traefik reads one or the other, and an override file can only
+  merge environment.
+- Public hostnames use hyphens, never underscores (`java.net.URI.getHost()` returns null for an
+  underscore). Compose service and directory names keep their underscores.
+- Configuration comes from `.env`; a new variable is added to `.env.example` with a comment.
+  Required backend settings have no defaults: the application must refuse to start without them.
+- CORS lives in the backend (`CorsConfig`), driven by `CORS_ALLOWED_ORIGINS`; exact origins, no
+  wildcard.
+- The two frontends are kept structurally identical and independent (no shared workspace package).
+- Backend API routes live under `/api/v1`.

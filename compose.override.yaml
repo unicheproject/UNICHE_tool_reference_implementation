@@ -1,0 +1,82 @@
+# Local development. `docker compose` loads this file automatically on top of compose.yaml.
+#
+# The images hold only a toolchain (JDK, Node + pnpm). The source is bind-mounted, so an edit
+# on the host is live in the container and nothing is rebuilt.
+
+services:
+
+  traefik:
+    environment:
+      TRAEFIK_API_DASHBOARD: "true"
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.traefik-dashboard.rule: "Host(`${TRAEFIK_DASHBOARD_HOST:-traefik.localhost}`)"
+      traefik.http.routers.traefik-dashboard.entrypoints: web
+      traefik.http.routers.traefik-dashboard.service: api@internal
+
+  tool_authoring_backend:
+    build:
+      context: ./tool_authoring_backend
+      target: dev
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /workspace
+    # devtools restarts the application when target/classes changes: compile from the IDE or
+    # with `make backend-compile`.
+    command:
+      - ./mvnw
+      - -B
+      - spring-boot:run
+      - -Dspring-boot.run.jvmArguments=-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005
+    volumes:
+      - ./tool_authoring_backend:/workspace
+      - maven-cache:/home/dev/.m2
+    ports:
+      - "127.0.0.1:${BACKEND_DEBUG_PORT:-5005}:5005"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      # The first start downloads Maven and every dependency.
+      start_period: 300s
+
+  tool_authoring_frontend:
+    build: &frontend-build
+      context: ./tool_authoring_frontend
+      target: dev
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /workspace
+    command: &frontend-command ["sh", "-c", "pnpm install && pnpm dev"]
+    environment:
+      DEV_SERVER_ALLOWED_HOST: ${AUTHORING_HOST}
+    volumes:
+      - ./tool_authoring_frontend:/workspace
+      - pnpm-store:/home/dev/.pnpm-store
+    healthcheck: &frontend-healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5173/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 120s
+
+  tool_experience:
+    build:
+      <<: *frontend-build
+      context: ./tool_experience
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /workspace
+    command: *frontend-command
+    environment:
+      DEV_SERVER_ALLOWED_HOST: ${EXPERIENCE_HOST}
+    volumes:
+      - ./tool_experience:/workspace
+      - pnpm-store:/home/dev/.pnpm-store
+    healthcheck: *frontend-healthcheck
+
+  tool_db:
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+
+volumes:
+  maven-cache:
+  pnpm-store:

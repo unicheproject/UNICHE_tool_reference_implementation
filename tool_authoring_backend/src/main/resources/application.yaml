@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: tool-authoring-backend
+  datasource:
+    # No defaults on purpose: a backend that silently connects to the wrong database looks healthy.
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+server:
+  # The backend sits behind Traefik: build links and redirects from X-Forwarded-* headers.
+  forward-headers-strategy: framework
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+app:
+  cors:
+    # Comma-separated browser origins allowed to call /api/**, e.g.
+    # http://uniche-tool-authoring.localhost,http://uniche-tool-experience.localhost
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
