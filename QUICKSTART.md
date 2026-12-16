@@ -90,8 +90,9 @@ curl -i http://uniche-tool-authoring-api.localhost/api/v1/me      # 401, WWW-Aut
 ```
 
 **If a reload signs you out** and the page shows a hint about the silent sign-in check: the
-realm's Content-Security-Policy does not yet allow this origin to frame the IdP. A realm
-administrator adds it once; see
+realm's Content-Security-Policy does not allow the origin you are on to frame the IdP. The default
+development origin is registered; another port or hostname is not. A realm administrator adds it
+once; see
 [docs/idp_integration/keycloak-client-setup.md](./docs/idp_integration/keycloak-client-setup.md#5-realm-allow-the-origin-to-frame-the-idp).
 Until then, clicking **Sign in** brings you back immediately without a password.
 

@@ -125,21 +125,42 @@ merely accepting one when the SPA happens to send it.
 
 ### 5. Realm: allow the origin to frame the IdP
 
-This one is a **realm** setting, shared by every client:
-*Realm settings → Security defenses → Headers → Content-Security-Policy.*
+This one is a **realm** setting, shared by every client. The realm sends a `frame-ancestors`
+directive that lists, origin by origin, which sites may load Keycloak pages in an iframe. The
+silent SSO check of the SPA is exactly that: a hidden iframe pointing at the IdP.
 
-The realm sends a `frame-ancestors` directive that lists, origin by origin, which sites may load
-Keycloak pages in an iframe. The silent SSO check of the SPA is exactly that: a hidden iframe
-pointing at the IdP. Append the authoring origin to the existing list, leaving every other entry
-in place:
+1. Admin console → realm `uniche` → **Realm settings** → tab **Security defenses** → **Headers**.
+2. In **Content-Security-Policy**, append the authoring origin to the `frame-ancestors` list, just
+   before the `;` that ends the directive:
 
+   ```
+   frame-src 'self'; frame-ancestors 'self' <existing origins…> http://uniche-tool-authoring.localhost; object-src 'none';
+   ```
+
+3. **Save**. The header changes at once; no restart and no new login are needed.
+
+Rules for the entry:
+
+- Keep every existing origin. They belong to the other UNICHE applications, and removing one breaks
+  that application's silent sign-in.
+- An origin is scheme, host and port, with no path and no trailing slash.
+- A non-default port is another origin: `http://uniche-tool-authoring.localhost:8088` needs its
+  own entry.
+- Add the production origin when it exists.
+- Record the change in `realm/uniche-realm.json` of the `UNICHEidp` repository as well, or the next
+  realm import reverts it.
+
+The header is public, so the result can be read without an account:
+
+```bash
+curl -s -o /dev/null -D - \
+  https://idp.uniche-eccch.eu/realms/uniche/protocol/openid-connect/login-status-iframe.html \
+  | grep -i content-security-policy
 ```
-frame-ancestors 'self' … http://uniche-tool-authoring.localhost;
-```
 
-Add the port variant too if one is in use, and the production origin when it exists.
+The authoring origin must appear in the `frame-ancestors` part of the output.
 
-Until the origin is listed, the browser blocks the iframe and logs
+While the origin is not listed, the browser blocks the iframe and logs
 
 ```
 Framing 'https://idp.uniche-eccch.eu/' violates the following Content Security Policy directive: "frame-ancestors …"
@@ -207,9 +228,12 @@ parameter: redirect_uri": the experience frontend is deliberately not registered
 
 ### Silent SSO is allowed
 
-Sign in to the authoring frontend, then reload the page. It must come back signed in within a
-second, with no hint about the silent check and no `frame-ancestors` error in the browser console.
-If it comes back signed out after three seconds, step 5 is missing.
+Open the authoring frontend. Signed out, the page must appear in well under a second, with no hint
+about the silent check and no `frame-ancestors` error in the browser console. Then sign in and
+reload: the page must come back signed in, without showing the IdP.
+
+If the page takes three seconds and shows the hint, step 5 is missing; the `curl` command there
+tells which origins the realm currently allows.
 
 ## Troubleshooting
 
