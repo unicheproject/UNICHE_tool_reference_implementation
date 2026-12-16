@@ -31,3 +31,9 @@ run and test; keep both current when a command, variable, hostname or port chang
   wildcard.
 - The two frontends are kept structurally identical and independent (no shared workspace package).
 - Backend API routes live under `/api/v1`.
+
+## Commits
+
+- Commit messages never carry AI attribution: no `Co-Authored-By` trailer and no "Generated with"
+  line. This applies to pull request descriptions too.
+- Commit after a major task is complete and verified; keep the message about why, not only what.
