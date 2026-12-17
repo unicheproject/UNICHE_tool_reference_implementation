@@ -3,6 +3,8 @@ package eu.uniche.tool.authoring.asset;
 import java.time.Instant;
 import java.util.UUID;
 
+import tools.jackson.databind.JsonNode;
+
 /**
  * Metadata of one asset of a project. The bytes are in the file storage under {@code storageKey}.
  *
@@ -16,10 +18,31 @@ import java.util.UUID;
  * that was uploaded from a computer and never exported
  * @param exportKey the idempotency key of an export that was started; kept so that a retry resumes
  * it instead of creating a second asset at the Repository
+ * @param exportRequest what that export was started with, saved with the key: a retry sends exactly
+ * this again. Null when no export was started (or for one started before it was recorded).
  */
 public record AssetRow(UUID id, UUID projectId, String kind, String storageKey, String originalFilename,
 		String contentType, long sizeBytes, String createdBy, Instant createdAt, Thumbnail thumbnail,
-		RepositoryLink link, UUID exportKey) {
+		RepositoryLink link, UUID exportKey, ExportRequest exportRequest) {
+
+	/**
+	 * The request of an export, as the user submitted it.
+	 *
+	 * @param metadata the Repository's {@code AssetMetadata} object
+	 * @param visibility {@code private} or {@code public}
+	 */
+	public record ExportRequest(JsonNode metadata, String visibility, Instant startedAt) {
+
+		/** Same metadata and visibility: the same request, which may reuse the same key. */
+		public boolean sameAs(ExportRequest other) {
+			return other != null && metadata.equals(other.metadata) && visibility.equals(other.visibility);
+		}
+	}
+
+	/** An export was started and has not finished: the next attempt must resume it. */
+	public boolean exportUnfinished() {
+		return link == null && exportKey != null;
+	}
 
 	public record Thumbnail(String storageKey, String contentType, long sizeBytes) {
 	}

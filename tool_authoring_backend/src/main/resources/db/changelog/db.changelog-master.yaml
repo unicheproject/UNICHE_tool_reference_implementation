@@ -7,3 +7,6 @@ databaseChangeLog:
   - include:
       file: 002-asset-kinds-and-provenance.yaml
       relativeToChangelogFile: true
+  - include:
+      file: 003-export-request.yaml
+      relativeToChangelogFile: true

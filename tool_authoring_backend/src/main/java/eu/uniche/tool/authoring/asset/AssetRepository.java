@@ -12,7 +12,12 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
 import eu.uniche.tool.authoring.asset.AssetRow.Attribution;
+import eu.uniche.tool.authoring.asset.AssetRow.ExportRequest;
 import eu.uniche.tool.authoring.asset.AssetRow.RepositoryLink;
 import eu.uniche.tool.authoring.asset.AssetRow.Thumbnail;
 
@@ -24,8 +29,10 @@ public class AssetRepository {
 			id, project_id, kind, storage_key, original_filename, content_type, size_bytes, created_by, created_at,
 			thumbnail_storage_key, thumbnail_content_type, thumbnail_size_bytes,
 			repository_asset_id, repository_version_id, repository_file_id, repository_sha256, repository_link,
-			repository_linked_at, repository_linked_by, export_idempotency_key,
+			repository_linked_at, repository_linked_by, export_idempotency_key, export_request,
 			source, source_title, source_creators, source_license, source_url""";
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private final JdbcClient jdbc;
 
@@ -85,13 +92,70 @@ public class AssetRepository {
 			.update();
 	}
 
-	/** Remembers the key of an export before the export is attempted. */
-	public void setExportKey(UUID projectId, UUID assetId, UUID key) {
-		jdbc.sql("UPDATE project_asset SET export_idempotency_key = :key WHERE project_id = :projectId AND id = :id")
+	/**
+	 * Starts an export: saves its idempotency key and request, before the Repository is asked. Only
+	 * one can start: the row must have no key and no link yet, checked in the same statement, so two
+	 * requests at the same moment cannot each save a key of their own (and create two assets).
+	 *
+	 * @return whether this call started it; if not, read the row again for the key that won
+	 */
+	public boolean startExport(UUID projectId, UUID assetId, UUID key, ExportRequest request) {
+		return jdbc.sql("""
+				UPDATE project_asset SET export_idempotency_key = :key, export_request = CAST(:request AS jsonb)
+				WHERE project_id = :projectId AND id = :id
+					AND export_idempotency_key IS NULL AND repository_asset_id IS NULL""")
 			.param("key", key)
+			.param("request", toJson(request))
 			.param("projectId", projectId)
 			.param("id", assetId)
+			.update() == 1;
+	}
+
+	/**
+	 * Records the request of an export that was started before requests were saved, so that from
+	 * now on it is resumed with this one. Only if none is recorded yet.
+	 */
+	public void recordLegacyExportRequest(UUID projectId, UUID assetId, UUID key, ExportRequest request) {
+		jdbc.sql("""
+				UPDATE project_asset SET export_request = CAST(:request AS jsonb)
+				WHERE project_id = :projectId AND id = :id AND export_idempotency_key = :key AND export_request IS NULL""")
+			.param("request", toJson(request))
+			.param("projectId", projectId)
+			.param("id", assetId)
+			.param("key", key)
 			.update();
+	}
+
+	/**
+	 * Forgets an export that the Repository refused outright on its first attempt, so that the user
+	 * can correct the values and start again. Only that key, and only while nothing is linked.
+	 */
+	public void abandonExport(UUID projectId, UUID assetId, UUID key) {
+		jdbc.sql("""
+				UPDATE project_asset SET export_idempotency_key = NULL, export_request = NULL
+				WHERE project_id = :projectId AND id = :id AND export_idempotency_key = :key
+					AND repository_asset_id IS NULL""")
+			.param("projectId", projectId)
+			.param("id", assetId)
+			.param("key", key)
+			.update();
+	}
+
+	private static String toJson(ExportRequest request) {
+		ObjectNode json = JSON.createObjectNode();
+		json.set("metadata", request.metadata());
+		json.put("visibility", request.visibility());
+		json.put("startedAt", request.startedAt().toString());
+		return json.toString();
+	}
+
+	private static ExportRequest exportRequest(String json) {
+		if (json == null) {
+			return null;
+		}
+		JsonNode node = JSON.readTree(json);
+		return new ExportRequest(node.path("metadata"), node.path("visibility").asString("private"),
+				java.time.Instant.parse(node.path("startedAt").asString()));
 	}
 
 	public List<AssetRow> findByProject(UUID projectId) {
@@ -156,7 +220,8 @@ public class AssetRepository {
 		return new AssetRow(rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class), rs.getString("kind"),
 				rs.getString("storage_key"), rs.getString("original_filename"), rs.getString("content_type"),
 				rs.getLong("size_bytes"), rs.getString("created_by"), rs.getTimestamp("created_at").toInstant(),
-				thumbnail, link, rs.getObject("export_idempotency_key", UUID.class));
+				thumbnail, link, rs.getObject("export_idempotency_key", UUID.class),
+				exportRequest(rs.getString("export_request")));
 	}
 
 }

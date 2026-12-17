@@ -103,6 +103,15 @@ final class StubRepository {
 	/** When set, downloads return bytes that do not match the declared checksum. */
 	volatile boolean corruptDownloads = false;
 
+	/**
+	 * When set, the next upload creates the asset and then answers {@code 500}, as when the answer
+	 * of a successful request is lost on the way back. The asset is there; the tool does not know.
+	 */
+	volatile boolean failNextUploadAfterCreating = false;
+
+	/** How long an upload takes, to let requests overlap in a test. */
+	volatile long uploadDelayMillis = 0;
+
 	StubRepository() {
 		try {
 			server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -129,6 +138,8 @@ final class StubRepository {
 		failWith = 0;
 		failFileUploadsWith = 0;
 		corruptDownloads = false;
+		failNextUploadAfterCreating = false;
+		uploadDelayMillis = 0;
 	}
 
 	/** An imported record, as Europeana or ECCCH ones look: no owner, a primary file, maybe a thumbnail. */
@@ -272,6 +283,14 @@ final class StubRepository {
 
 	/** {@code POST /assets:upload}: the same key always answers with the asset the first call made. */
 	private void upload(HttpExchange exchange, byte[] body) throws IOException {
+		if (uploadDelayMillis > 0) {
+			try {
+				Thread.sleep(uploadDelayMillis);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+			}
+		}
 		String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
 		if (key == null) {
 			send(exchange, 400, "{\"error_message\":\"Idempotency-Key (field required)\"}");
@@ -297,6 +316,11 @@ final class StubRepository {
 			asset.files.add(new StoredFile("primary", file.contentType, file.content));
 			assets.put(asset.id, asset);
 			byIdempotencyKey.put(key, asset);
+		}
+		if (failNextUploadAfterCreating) {
+			failNextUploadAfterCreating = false;
+			send(exchange, 500, "{\"title\":\"stub failure after creating\",\"assetId\":\"" + asset.id + "\"}");
+			return;
 		}
 		send(exchange, 201, JSON.writeValueAsString(json(asset)));
 	}

@@ -21,8 +21,8 @@ The browser never calls the Repository. Every call goes to the tool's backend th
 | `src/platform/repository/RepositoryExportDialog.vue` | platform | The export popup |
 | `src/platform/repository/RepositoryMetadataForm.vue`, `RepeatList.vue` | platform | The metadata form and its add/remove rows |
 | `src/platform/repository/RepositoryMetadataView.vue` | platform | The metadata, read-only |
-| `src/components/ModalDialog.vue` | shared | The popup frame: a native `<dialog>`, a title, a close button; Escape closes |
-| `src/components/AddAssetDialog.vue` | tool | The "Upload asset" popup: choice, upload form, and the search |
+| `src/components/ModalDialog.vue` | shared | The popup frame: a native `<dialog>` labelled by its title, a close button; Escape closes; focus starts on an `autofocus` field and returns to the opener; `closable=false` while something must not be interrupted |
+| `src/components/AddAssetDialog.vue` | tool | The "Add asset" popup: choice, upload form, and the search |
 | `src/api/assets.ts` | tool | Assets and asset kinds of this tool |
 
 `src/platform/repository/` is platform code: it is the same for every UNICHE tool and knows
@@ -58,9 +58,9 @@ takes the thumbnail the Repository holds.
 
 ## The popups
 
-### Upload asset
+### Add asset
 
-Opened by "Upload asset" on the project page. Two choices:
+Opened by "Add asset" on the project page. Two choices:
 
 - **Upload from your computer**: with more than one kind, a kind selector; the file input (several
   files for images, one for a kind with a thumbnail); for such a kind, a second input for the
@@ -73,31 +73,45 @@ Back returns to the choice, Cancel closes.
 
 - A search box and a **Search** button (Enter also searches). With more than one kind, a kind
   selector next to the box; the Repository takes one type per request.
-- The results: preview image, title, creator, source, licence (as a link), and an **Import**
-  button. A result that cannot be imported shows why instead of the button.
-- No result: "No assets found for …". Before the first search: a hint, no list.
-- "Load more" when the backend returned `nextCursor`.
-- **Import** copies the asset into the project and **closes the popup**; the page reloads its
-  assets. While it runs, the buttons are disabled. A failure stays in the popup as a message.
-- **Cancel** closes without importing.
+- The results, one row each: preview image, title (at most three lines; the whole title is in the
+  tooltip and for screen readers), creator ("Creator not recorded" when there is none), source,
+  licence ("License not stated" when there is none), and an **Import** button whose accessible
+  description is the title. A result that cannot be imported says why in its own row
+  ("Cannot be imported: …", from `blocked`); one already in the project says so as a state, not
+  as an error (`blockedCode` `ALREADY_IMPORTED`). Nothing is filled in that the record does not
+  say.
+- No result: "No images found for …", with a hint on how the Repository matches. Before the first
+  search: a hint, no list.
+- "Show more results" when the backend returned `nextCursor`.
+- **Import** copies the asset into the project. The popup **stays open** with the query, the
+  results and the scroll position, so several items can be imported in a row; the result then
+  reads "Added to this project as *file name*" and takes the focus, and the page reloads its
+  assets behind the popup. A failed import shows its message inside that result, with "Try again"
+  when retrying can help. A polite live region announces searching, the number of results and
+  each import.
+- The footer says **Cancel**, and **Done** once something was imported. New assets are marked
+  "Just added" in the page's list.
 
 Previews load through `AuthedImage` from the backend's preview route, never from the Repository.
 
 ### Repository info
 
-Opened by the Repository icon on a linked asset. Left: the asset (the image, or the thumbnail of a
-3D model). Right:
+Opened by the "Source and rights" icon on a linked asset; titled with the asset's title. Left: the
+asset (the image, or the thumbnail of a 3D model). Right, in two sections that say which is which:
 
-- whether the copy was imported or exported, when, and whether by the current user (from the
-  tool's own record, so it shows even when the Repository cannot be asked);
-- badges: source, visibility, "read-only by licence", "yours";
-- the metadata, read live: every title and description by language, creators, subjects,
-  keywords, places, dates, periods, licence, copyright statement;
-- a link to the record's page at its source, when there is one;
-- `newerVersion`: a note that the Repository holds a newer version than the one this copy was
-  taken from;
-- `available: false`: "This asset is no longer available at the UNICHE Repository", with the
-  attribution that was stored with the copy.
+- **Attribution saved in this project**, from the tool's own record, so it is always there:
+  imported or exported, when, whether by the current user; then title, creators, source (with a
+  link to the original record when there is one) and licence. A field the record lacks reads "Not
+  recorded".
+- **Current record at the UNICHE Repository**, read live when the popup opens: source,
+  visibility, whether the licence forbids changes, whether the user created it; the metadata
+  (titles, creators, licence and copyright first, then descriptions, subjects, keywords, places,
+  dates, periods), or a line saying the record states no licence; links to the record at its
+  source; `newerVersion` as a note. If the lookup fails, this section says that the current record
+  could not be loaded and may differ from the saved attribution, with the error and its action;
+  the saved section stays. `available: false`: the Repository no longer shows the asset; the copy
+  and its attribution are not affected.
+- The Repository ID, for reference.
 
 It is read-only. *Design:* when the Repository names the user as owner and the asset is not
 read-only, the right side becomes `RepositoryMetadataForm` with **Save as new version**. No asset
@@ -105,19 +119,34 @@ has an owner today ([open question 1](./README.md#open-questions)).
 
 ### Export to UNICHE Repository
 
-Opened by the export icon on an asset that is not linked. Left: the asset. Right: a form with
-**every field the Repository accepts** ([repository-api.md](./repository-api.md#metadata)), plus
-visibility:
+Opened by the export icon on an asset that is not linked. Left: the asset, captioned with its file
+name. Right: one sentence on where the copy goes and that it cannot be deleted or edited from the
+tool, then:
 
-- Identity: type (fixed to the asset's kind), titles (at least one; language + text), descriptions,
-  creators, subjects, keywords.
-- Place, Time, Rights (licence chosen from the Repository's list, copyright statement).
-- Visibility: private (default) or public.
+- **Who can see it at the Repository**: Private (default; not listed in Repository searches, but
+  someone with its Repository ID may still open it, see [open question 2](./README.md#open-questions))
+  or Public.
+- The metadata form, with **every field the Repository accepts**
+  ([repository-api.md](./repository-api.md#metadata)): Identity (type fixed to the asset's kind,
+  titles, creators) and Rights are open; descriptions, subjects, keywords, place and time are
+  under "More details".
 
-The title starts as the file name without its ending, to be corrected. **Export** creates the
-asset; on success the popup closes and the asset shows the Repository icon. The popup states that
-an export cannot be undone from the tool. After a failure, Export can simply be pressed again: the
-backend resumes the same export.
+The title starts as the file name without its ending, to be corrected; an empty title is reported
+beside the field, which gets the focus. The primary button says what will happen: **Export as
+private** or **Export as public**. While the request runs the button reads "Exporting…", nothing
+can be submitted twice, and the popup cannot be closed; there is no percentage, because the upload
+is one request that reports no progress.
+
+On success the popup shows the outcome from the Repository's answer: title, visibility, local
+asset and Repository ID, with **Show Repository details** (the info popup) and **Close**. Nothing
+is shown as saved before that answer.
+
+After a failure that may have left an export behind (anything but a `400`), the page reloads the
+asset and the popup switches to **finishing** it: it shows when the export started and the title
+and visibility it was started with, explains that it may already exist at the Repository, and
+offers **Finish export**; the form is gone, because the backend accepts only the original values
+(`409 EXPORT_PENDING`). An asset in that state is marked "Export to the Repository not finished"
+in the list, and its export icon opens the same view.
 
 ### The metadata form
 
@@ -131,8 +160,8 @@ the files to look at.
 
 | Asset | Icon | Opens |
 |---|---|---|
-| linked (imported or exported) | Repository info | the info popup |
-| not linked | Export to UNICHE Repository | the export popup |
+| linked (imported or exported) | Source and rights | the info popup |
+| not linked | Export to UNICHE Repository (Finish export, when one did not finish) | the export popup |
 
 Both are buttons with an accessible name, below the asset next to Remove. Export is shown only to
 users who may change the project. Under a linked asset the page also prints the attribution line
@@ -146,9 +175,18 @@ the UNICHE Repository is not deleted."
 
 ## Errors
 
-Through `ErrorNotice`, as elsewhere. A `503` from a Repository route reads "The UNICHE Repository
-did not answer. Your project is not affected; please try again." The project page itself never
-depends on the Repository: it lists and shows assets from the tool's own data.
+Through `ErrorNotice`, as elsewhere, which offers the one action that can help:
+
+| Answer | Shown | Action |
+|---|---|---|
+| `503` / no connection | "The UNICHE Repository did not answer. Your project is not affected; please try again." | **Try again** |
+| `502 REPOSITORY_AUTH_REJECTED` | The Repository did not accept the sign-in; sign in again, and if it keeps happening an administrator should check the tool's access. | **Sign in again** (the IdP redirect; what was typed in the popup is lost) |
+| `403`, `409`, `422` | The backend's message (not allowed, already linked, cannot be imported, …) | none: repeating it changes nothing |
+
+Errors stay where they happened: a failed import inside its search result, a failed lookup in the
+"current record" section of the info popup, a failed export above the export form. The search
+text and the form values are kept. The project page itself never depends on the Repository: it
+lists and shows assets from the tool's own data.
 
 ## The experience app
 

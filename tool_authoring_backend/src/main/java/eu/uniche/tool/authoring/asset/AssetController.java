@@ -74,11 +74,11 @@ public class AssetController {
 	 * @param repository the link to the UNICHE Repository, or null when there is none
 	 */
 	public record AssetView(UUID id, String kind, String filename, String contentType, long sizeBytes,
-			Instant createdAt, boolean hasThumbnail, LinkView repository) {
+			Instant createdAt, boolean hasThumbnail, LinkView repository, PendingExportView pendingExport) {
 
 		public static AssetView of(AssetRow row, String currentSubject) {
 			return new AssetView(row.id(), row.kind(), row.originalFilename(), row.contentType(), row.sizeBytes(),
-					row.createdAt(), row.thumbnail() != null, LinkView.of(row, currentSubject));
+					row.createdAt(), row.thumbnail() != null, LinkView.of(row, currentSubject), PendingExportView.of(row));
 		}
 	}
 
@@ -96,6 +96,26 @@ public class AssetController {
 			}
 			return new LinkView(row.link().assetId(), row.link().direction(), row.link().linkedAt(),
 					row.link().linkedBy().equals(currentSubject), row.link().attribution());
+		}
+	}
+
+	/**
+	 * An export of this asset was started and did not finish. It may or may not have created the
+	 * asset at the Repository; the next export resumes it with these values, and only these. Null
+	 * otherwise.
+	 *
+	 * @param title the title it was started with (English if there is one)
+	 * @param visibility {@code private} or {@code public}
+	 */
+	public record PendingExportView(String title, String visibility, Instant startedAt) {
+
+		static PendingExportView of(AssetRow row) {
+			if (!row.exportUnfinished() || row.exportRequest() == null) {
+				return null;
+			}
+			AssetRow.ExportRequest request = row.exportRequest();
+			return new PendingExportView(RepositoryMetadata.title(request.metadata()), request.visibility(),
+					request.startedAt());
 		}
 	}
 
@@ -166,7 +186,7 @@ public class AssetController {
 		Thumbnail thumbnail = thumbnailBytes == null ? null
 				: new Thumbnail(thumbnailKey(projectId, id), thumbnailType, thumbnailBytes.length);
 		AssetRow row = new AssetRow(id, projectId, kind.name(), storageKey(projectId, id), filename, contentType,
-				bytes.length, currentUser.subject(), Instant.now(), thumbnail, link, null);
+				bytes.length, currentUser.subject(), Instant.now(), thumbnail, link, null, null);
 		storage.save(row.storageKey(), bytes);
 		if (thumbnail != null) {
 			storage.save(thumbnail.storageKey(), thumbnailBytes);

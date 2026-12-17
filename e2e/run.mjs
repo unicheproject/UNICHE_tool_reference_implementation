@@ -120,7 +120,7 @@ async function upload(page, testId, files, path) {
   return answered
 }
 
-/** Adds assets through the "Upload asset" popup, from the computer, and waits for the popup to close. */
+/** Adds assets through the "Add asset" popup, from the computer, and waits for the popup to close. */
 async function uploadFromComputer(page, files, { kind, thumbnail } = {}) {
   await page.getByTestId('asset-add').click()
   await page.getByTestId('add-from-computer').click()
@@ -131,7 +131,7 @@ async function uploadFromComputer(page, files, { kind, thumbnail } = {}) {
   await page.getByTestId('modal').waitFor({ state: 'detached' })
 }
 
-/** Opens the "Upload asset" popup on its Repository search and runs one search. */
+/** Opens the "Add asset" popup on its Repository search and runs one search. */
 async function searchRepository(page, query, kind) {
   if ((await count(page, 'modal')) === 0) {
     await page.getByTestId('asset-add').click()
@@ -341,26 +341,32 @@ try {
   check('as a 3D model it is found, with a preview', (await admin.locator('[data-testid="repository-results"] li').count()) === 1 && (await imagesLoaded(admin, '[data-testid="repository-results"] li')))
   await shot(admin, 'search')
   await admin.getByTestId('repository-import').first().click()
+  await admin.getByTestId('repository-added').waitFor()
+  check('the popup stays open and says under which name the asset was added', (await admin.getByTestId('repository-added').innerText()).includes('Added to this project as'))
+  await admin.getByTestId('add-asset-cancel').click()
   await admin.getByTestId('modal').waitFor({ state: 'detached' })
   await assetCount(admin, 2)
-  check('importing closes the popup and adds a 3D asset, shown by its thumbnail', (await admin.locator('[data-testid="assets"] li[data-kind="3d"][data-linked="imported"]').count()) === 1 && (await imagesLoaded(admin, '[data-testid="assets"] li')))
+  check('a 3D asset was added, shown by its thumbnail', (await admin.locator('[data-testid="assets"] li[data-kind="3d"][data-linked="imported"]').count()) === 1 && (await imagesLoaded(admin, '[data-testid="assets"] li')))
 
   await admin.getByTestId('asset-repository-info').click()
   await admin.getByTestId('repository-metadata').waitFor()
   check('the info popup reads the metadata from the Repository', (await admin.getByTestId('repository-metadata').innerText()).includes('Ink Bottle'))
   check('and says where the copy came from', (await admin.getByTestId('repository-link').innerText()).startsWith('Imported from'))
+  check('and shows the attribution saved with the copy', (await admin.getByTestId('saved-attribution').innerText()).includes('Ink Bottle'))
   await shot(admin, 'info')
   await admin.getByTestId('repository-info-close').click()
   await admin.getByTestId('modal').waitFor({ state: 'detached' })
 
   await searchRepository(admin, 'milkmaid')
   await admin.getByTestId('repository-import').first().click()
+  await admin.getByTestId('repository-added').waitFor()
+  await admin.getByTestId('add-asset-cancel').click()
   await admin.getByTestId('modal').waitFor({ state: 'detached' })
   await assetCount(admin, 3)
   check('an image is imported too, with its attribution', (await count(admin, 'asset-attribution')) === 2 && (await imagesLoaded(admin, '[data-testid="assets"] li')))
   await searchRepository(admin, 'milkmaid')
   await shot(admin, 'assets')
-  check('a second copy is not offered', (await admin.getByTestId('repository-blocked').innerText()) === 'Already in this project.')
+  check('a second copy is not offered', (await admin.getByTestId('repository-here').innerText()).includes('Already in this project') && (await count(admin, 'repository-import')) === 0)
   await admin.getByTestId('add-asset-cancel').click()
   await admin.getByTestId('modal').waitFor({ state: 'detached' })
 
@@ -382,7 +388,11 @@ try {
     await admin.getByTestId('export-title').fill('Ref-impl e2e test asset (safe to delete)')
     check('visibility starts as private', await admin.getByTestId('export-private').isChecked())
     await shot(admin, 'export')
+    check('the button says what will happen', (await admin.getByTestId('export-submit').innerText()) === 'Export as private')
     await admin.getByTestId('export-submit').click()
+    await admin.getByTestId('export-done').waitFor({ timeout: 150_000 })
+    check('the outcome shows what the Repository recorded', (await admin.getByTestId('export-done-title').innerText()) === 'Ref-impl e2e test asset (safe to delete)' && (await admin.getByTestId('export-done-visibility').innerText()) === 'Private')
+    await admin.getByTestId('export-close').click()
     await admin.getByTestId('modal').waitFor({ state: 'detached' })
     await admin.locator('[data-testid="assets"] li[data-linked="exported"]').waitFor()
     check('the exported asset is linked', (await count(admin, 'asset-export')) === 0)

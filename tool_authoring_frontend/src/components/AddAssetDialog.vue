@@ -5,7 +5,9 @@
 //            model) a thumbnail image is required as well; the tool does not generate one.
 //   search   the UNICHE Repository (platform/repository/RepositorySearch.vue).
 //
-// Either way the popup closes when an asset was added, and the page reloads its list.
+// An upload closes the popup. A search stays open after an import, so that several results can be
+// imported in a row; the page reloads its list after each one (`added`), and the popup closes when
+// the user is done.
 //
 // This file is tool code: it knows how this tool uploads. The search inside it is platform code.
 import { computed, ref } from 'vue'
@@ -20,6 +22,9 @@ const props = defineProps<{
   kinds: AssetKind[]
 }>()
 const emit = defineEmits<{ close: []; added: [] }>()
+
+// How many results were imported in this popup; the footer then says "Done" instead of "Cancel".
+const imported = ref(0)
 
 const step = ref<'choose' | 'upload' | 'search'>('choose')
 
@@ -59,6 +64,7 @@ async function upload() {
       added = true
     }
     emit('added')
+    emit('close')
   } catch (e) {
     error.value = e
     // Some files may have made it before the failure; the page should show them.
@@ -72,7 +78,7 @@ async function upload() {
 <template>
   <ModalDialog :title="step === 'search' ? 'Search in UNICHE Repository' : 'Add asset'" :wide="step === 'search'" @close="emit('close')">
     <div v-if="step === 'choose'" class="choices" data-testid="add-asset-choice">
-      <button type="button" class="choice-card" data-testid="add-from-computer" @click="step = 'upload'">
+      <button type="button" class="choice-card" autofocus data-testid="add-from-computer" @click="step = 'upload'">
         <strong>Upload from your computer</strong>
         <span class="hint">A file you have.</span>
       </button>
@@ -103,11 +109,11 @@ async function upload() {
       <ErrorNotice v-if="error" :error="error" @retry="upload" />
     </form>
 
-    <RepositorySearch v-else :project-id="projectId" :kinds="kinds" @imported="emit('added')" />
+    <RepositorySearch v-else :project-id="projectId" :kinds="kinds" @imported="imported++; emit('added')" />
 
     <template #footer>
-      <button v-if="step !== 'choose'" type="button" data-testid="add-asset-back" @click="step = 'choose'">Back</button>
-      <button type="button" data-testid="add-asset-cancel" @click="emit('close')">Cancel</button>
+      <button v-if="step !== 'choose' && !imported" type="button" data-testid="add-asset-back" @click="step = 'choose'">Back</button>
+      <button type="button" data-testid="add-asset-cancel" @click="emit('close')">{{ imported ? 'Done' : 'Cancel' }}</button>
       <button v-if="step === 'upload'" type="submit" form="asset-upload" class="primary" :disabled="busy || !ready" data-testid="asset-upload-submit">
         {{ busy ? 'Uploading…' : 'Upload' }}
       </button>

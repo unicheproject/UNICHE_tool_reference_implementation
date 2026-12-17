@@ -3,6 +3,7 @@
 // Repository (imported from it or exported to it); the calls that talk to the Repository are in
 // ../platform/repository/api.ts.
 import { apiDelete, apiJson, apiUpload } from '../platform/http'
+import type { PendingExport } from '../platform/repository/api'
 
 /**
  * A kind of asset the tool handles, as the backend defines it (GET /asset-kinds). The frontend
@@ -48,6 +49,8 @@ export interface Asset {
   hasThumbnail: boolean
   /** Null for an asset uploaded from a computer and never exported. */
   repository: RepositoryLink | null
+  /** An export to the Repository was started and did not finish; null otherwise. */
+  pendingExport: PendingExport | null
 }
 
 export function listAssetKinds(): Promise<AssetKind[]> {

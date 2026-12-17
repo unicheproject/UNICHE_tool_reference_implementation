@@ -771,10 +771,16 @@ class ToolFlowTest {
 			.andExpect(status().isServiceUnavailable());
 		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "milk")))
 			.andExpect(status().isServiceUnavailable());
-		// A refused token at the Repository is a platform problem too, not a reason to sign in again.
+		// A token the Repository refuses is told apart from a Repository that is down: retrying
+		// does not help, signing in again may. It is not this API's own 401, which would send the
+		// browser to the IdP in the middle of what the user was doing.
 		repository.failWith = 401;
 		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "milk")))
-			.andExpect(status().isServiceUnavailable());
+			.andExpect(status().isBadGateway())
+			.andExpect(jsonPath("$.code").value("REPOSITORY_AUTH_REJECTED"));
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(milkmaid.id)))
+			.andExpect(status().isBadGateway())
+			.andExpect(jsonPath("$.code").value("REPOSITORY_AUTH_REJECTED"));
 		repository.failWith = 0;
 
 		// The project itself never needed the Repository, and nothing was stored.
@@ -851,7 +857,9 @@ class ToolFlowTest {
 			.andExpect(status().isServiceUnavailable());
 		repository.failWith = 0;
 		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id)))
-			.andExpect(jsonPath("$[0].repository").doesNotExist());
+			.andExpect(jsonPath("$[0].repository").doesNotExist())
+			.andExpect(jsonPath("$[0].pendingExport.title").value("Our Vase"))
+			.andExpect(jsonPath("$[0].pendingExport.visibility").value("private"));
 
 		// The retry succeeds, with the same idempotency key and the user's token.
 		mvc.perform(post("/api/v1/projects/{id}/assets/{asset}/export", tour.id, assetId)
@@ -859,10 +867,13 @@ class ToolFlowTest {
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"metadata\": " + METADATA.formatted("image", "Our Vase") + "}"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.repository.direction").value("exported"))
-			.andExpect(jsonPath("$.repository.linkedByYou").value(true))
-			.andExpect(jsonPath("$.repository.attribution.title").value("Our Vase"))
-			.andExpect(jsonPath("$.repository.attribution.source").value("local"));
+			.andExpect(jsonPath("$.asset.repository.direction").value("exported"))
+			.andExpect(jsonPath("$.asset.repository.linkedByYou").value(true))
+			.andExpect(jsonPath("$.asset.repository.attribution.title").value("Our Vase"))
+			.andExpect(jsonPath("$.asset.repository.attribution.source").value("local"))
+			.andExpect(jsonPath("$.asset.pendingExport").doesNotExist())
+			.andExpect(jsonPath("$.visibility").value("private"))
+			.andExpect(jsonPath("$.resumed").value(true));
 		assertThat(repository.idempotencyKeys).hasSize(2);
 		assertThat(repository.idempotencyKeys.get(0)).isNotBlank().isEqualTo(repository.idempotencyKeys.get(1));
 		assertThat(repository.authorizationHeaders).contains("Bearer " + token);
@@ -909,13 +920,143 @@ class ToolFlowTest {
 		// The retry finds the asset it already made and only completes it.
 		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "3d", "Our Bottle", "public"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.repository.direction").value("exported"));
+			.andExpect(jsonPath("$.asset.repository.direction").value("exported"))
+			.andExpect(jsonPath("$.visibility").value("public"));
 		assertThat(repository.assets).hasSize(1);
 		StubRepository.StoredAsset exported = repository.assets.values().iterator().next();
 		assertThat(exported.visibility).isEqualTo("public");
 		assertThat(exported.file("primary").bytes).isEqualTo(GLB);
 		assertThat(exported.files.stream().filter(f -> f.role.equals("thumbnail") && f.bytes != null).map(f -> f.bytes))
 			.containsExactly(OTHER_PNG);
+	}
+
+	@Test
+	void searchTellsWhyAResultCannotBeImported() throws Exception {
+		StubRepository.StoredAsset processing = repository.asset("image", "Vase being processed", "image/png", PNG, null);
+		processing.file("primary").status = "pending";
+		StubRepository.StoredAsset empty = repository.asset("image", "Vase without file", "image/png", PNG, null);
+		empty.files.clear();
+		StubRepository.StoredAsset scan = repository.asset("image", "Vase scan", "image/tiff", PNG, null);
+		StubRepository.StoredAsset fine = repository.asset("image", "Vase ok", "image/png", PNG, null);
+		importAsset(CURATOR, fine.id);
+
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/repository/assets", tour.id).param("q", "vase")))
+			.andExpect(jsonPath("$.items[?(@.id == '%s')].blockedCode".formatted(processing.id)).value("FILE_PENDING"))
+			.andExpect(jsonPath("$.items[?(@.id == '%s')].blocked".formatted(processing.id))
+				.value("Its file is still being uploaded to the UNICHE Repository. Try again later."))
+			.andExpect(jsonPath("$.items[?(@.id == '%s')].blockedCode".formatted(empty.id)).value("FILE_MISSING"))
+			.andExpect(jsonPath("$.items[?(@.id == '%s')].blockedCode".formatted(scan.id)).value("UNSUPPORTED_TYPE"))
+			.andExpect(jsonPath("$.items[?(@.id == '%s')].blockedCode".formatted(fine.id)).value("ALREADY_IMPORTED"));
+		mvc.perform(json(as(CURATOR, post("/api/v1/projects/{id}/assets/import", tour.id)), new Import(processing.id)))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.message").value(
+					"This asset cannot be imported. Its file is still being uploaded to the UNICHE Repository. Try again later."));
+	}
+
+	@Test
+	void anExportWhoseAnswerWasLostIsResumedWithItsOwnValuesNeverWithChangedOnes() throws Exception {
+		String assetId = uploadPng(CURATOR);
+
+		// The Repository creates the asset, but its answer does not arrive.
+		repository.failNextUploadAfterCreating = true;
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", "First Title", "private"))
+			.andExpect(status().isServiceUnavailable());
+		assertThat(repository.assets).hasSize(1);
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id)))
+			.andExpect(jsonPath("$[0].repository").doesNotExist())
+			.andExpect(jsonPath("$[0].pendingExport.title").value("First Title"))
+			.andExpect(jsonPath("$[0].pendingExport.visibility").value("private"))
+			.andExpect(jsonPath("$[0].pendingExport.startedAt").isNotEmpty());
+
+		// Changed values would come back as the first ones: refused, without asking the Repository.
+		int calls = repository.requestCount();
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", "Second Title", "public"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("EXPORT_PENDING"));
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", "First Title", "public"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("EXPORT_PENDING"));
+		assertThat(repository.requestCount()).isEqualTo(calls);
+
+		// Resuming sends the original request again under the same key and finds the asset.
+		mvc.perform(as(CURATOR, post("/api/v1/projects/{id}/assets/{asset}/export", tour.id, assetId))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"resume\": true}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.resumed").value(true))
+			.andExpect(jsonPath("$.visibility").value("private"))
+			.andExpect(jsonPath("$.asset.repository.attribution.title").value("First Title"))
+			.andExpect(jsonPath("$.asset.pendingExport").doesNotExist());
+		assertThat(repository.assets).hasSize(1);
+		assertThat(repository.idempotencyKeys).hasSize(2);
+		assertThat(repository.idempotencyKeys.get(1)).as("the same key as the lost attempt").isEqualTo(repository.idempotencyKeys.get(0));
+	}
+
+	@Test
+	void resumingNeedsAnUnfinishedExport() throws Exception {
+		String assetId = uploadPng(CURATOR);
+		mvc.perform(as(CURATOR, post("/api/v1/projects/{id}/assets/{asset}/export", tour.id, assetId))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"resume\": true}"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("NOTHING_TO_RESUME"));
+		assertThat(repository.requestCount()).isZero();
+	}
+
+	@Test
+	void aFirstExportTheRepositoryRefusesCanBeCorrected() throws Exception {
+		String assetId = uploadPng(CURATOR);
+
+		// A clear refusal of the first attempt: nothing was created, so nothing is pending.
+		repository.failWith = 400;
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", "Bad Title", "private"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("REPOSITORY_REJECTED"));
+		repository.failWith = 0;
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id)))
+			.andExpect(jsonPath("$[0].pendingExport").doesNotExist());
+
+		// The corrected export is a new one, with a new key, and the new values.
+		mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", "Good Title", "public"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.resumed").value(false))
+			.andExpect(jsonPath("$.visibility").value("public"))
+			.andExpect(jsonPath("$.asset.repository.attribution.title").value("Good Title"));
+		assertThat(repository.idempotencyKeys).hasSize(2).doesNotHaveDuplicates();
+		assertThat(repository.assets).hasSize(1);
+	}
+
+	@Test
+	void simultaneousExportsOfOneAssetCreateOneRepositoryAsset() throws Exception {
+		String assetId = uploadPng(CURATOR);
+		repository.uploadDelayMillis = 300;
+		int parallel = 6;
+		java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(parallel);
+		java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(parallel);
+		try {
+			java.util.List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+			for (int i = 0; i < parallel; i++) {
+				results.add(pool.submit(() -> {
+					start.await();
+					return mvc.perform(exportRequest(CURATOR, tour.id, assetId, "image", "Same Vase", "private"))
+						.andReturn()
+						.getResponse()
+						.getStatus();
+				}));
+			}
+			for (java.util.concurrent.Future<Integer> result : results) {
+				// Each one either did the export or found it done (409 ALREADY_LINKED).
+				assertThat(result.get()).isIn(200, 409);
+			}
+		}
+		finally {
+			pool.shutdownNow();
+		}
+		assertThat(repository.idempotencyKeys).isNotEmpty();
+		assertThat(new java.util.HashSet<>(repository.idempotencyKeys)).as("one key for all attempts").hasSize(1);
+		assertThat(repository.assets).hasSize(1);
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id)))
+			.andExpect(jsonPath("$[0].repository.direction").value("exported"));
 	}
 
 }

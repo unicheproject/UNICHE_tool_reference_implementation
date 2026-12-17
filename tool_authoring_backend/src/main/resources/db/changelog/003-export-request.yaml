@@ -1,0 +1,15 @@
+databaseChangeLog:
+  # The request an export was started with, saved together with its idempotency key. A retry must
+  # send the same request under the same key (the Repository answers a repeated key with the asset
+  # the first request made), so the tool keeps it, resumes with it, and refuses to pair the key
+  # with different values. See docs/repository_integration/backend.md.
+  - changeSet:
+      id: 003-export-request
+      author: uniche
+      changes:
+        - addColumn:
+            tableName: project_asset
+            columns:
+              # {"metadata": {...}, "visibility": "private|public", "startedAt": "..."}; null when no
+              # export was started, or for one started before this column existed.
+              - column: { name: export_request, type: jsonb }

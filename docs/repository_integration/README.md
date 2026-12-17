@@ -77,12 +77,12 @@ project. Which project uses which Repository asset is known only to the tool, th
 A project asset is always a **local copy**. The tool never serves bytes from the Repository to its
 audience and the public view never depends on the Repository being up.
 
-1. **Add an asset.** "Upload asset" opens a popup with two choices: *Upload from your computer*
+1. **Add an asset.** "Add asset" opens a popup with two choices: *Upload from your computer*
    (the existing upload) or *Search in UNICHE Repository*.
 2. **Search and import.** The user types a term and presses Search. The backend asks the
    Repository on the user's behalf and returns the matching assets of the kinds the tool accepts.
-   Import on a result downloads the file into the tool's storage, records the link and the
-   attribution, and closes the popup.
+   Import on a result downloads the file into the tool's storage and records the link and the
+   attribution; the popup stays open for the next import.
 3. **Repository info.** Every linked asset carries an icon that opens a popup: the asset on the
    left, its metadata on the right, read live from the Repository. It is read-only. *Designed, not
    implemented:* when the Repository says the asset belongs to the user, the same popup lets them

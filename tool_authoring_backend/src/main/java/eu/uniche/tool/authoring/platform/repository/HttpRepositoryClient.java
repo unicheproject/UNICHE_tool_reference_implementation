@@ -221,9 +221,12 @@ class HttpRepositoryClient implements RepositoryClient {
 					"The asset was changed at the UNICHE Repository meanwhile. Reload and try again.");
 			case 413 -> new RepositoryException(HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE",
 					"The file is larger than the UNICHE Repository accepts.");
-			// 401 included: this backend already validated the token, so a refusal of it is a
-			// platform problem, not something the user can fix by signing in again. And 5xx or
-			// anything unexpected is never read as an answer.
+			// This backend accepted the token a moment ago, so the Repository refusing it is not the
+			// same as "signed out" here: it may have expired on the way, or the platform may disagree
+			// about it. It is kept apart from "unavailable" so that the UI does not suggest retrying,
+			// and it is not a 401 of this API, which would send the browser to the IdP at once.
+			case 401 -> RepositoryException.authRejected();
+			// 5xx or anything unexpected is never read as an answer.
 			default -> RepositoryException.unavailable(null);
 		};
 	}

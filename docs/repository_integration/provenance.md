@@ -27,6 +27,7 @@ from a computer and never exported, except `kind`.
 | `repository_linked_at` | When. |
 | `repository_linked_by` | The `sub` of the user who imported or exported. |
 | `export_idempotency_key` | The key of an export that was started. Kept so that a retry resumes it instead of creating a second asset. |
+| `export_request` | What that export was started with (`metadata`, `visibility`, `startedAt`; JSON). A retry sends exactly this again; the API refuses different values while the export is unfinished. |
 | `source` | Where the asset originally comes from: `eccch`, `europeana`, `partner`, `local`. |
 | `source_title` | One title (English if there is one, otherwise the first). |
 | `source_creators` | The creators' names, joined. |

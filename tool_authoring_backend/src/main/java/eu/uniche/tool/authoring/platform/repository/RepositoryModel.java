@@ -38,6 +38,14 @@ public final class RepositoryModel {
 			return files().stream().filter(f -> role.equals(f.role()) && f.available()).findFirst().orElse(null);
 		}
 
+		/**
+		 * A file with this role whatever its status, if there is one. Only to explain why there is
+		 * no usable one ({@link #file}): still {@code pending}, or missing altogether.
+		 */
+		public FileInfo anyFile(String role) {
+			return files().stream().filter(f -> role.equals(f.role())).findFirst().orElse(null);
+		}
+
 		/** The metadata object, or an empty one; never null. */
 		public JsonNode metadata() {
 			return currentVersion == null || currentVersion.metadata() == null
@@ -63,6 +71,11 @@ public final class RepositoryModel {
 
 		public boolean available() {
 			return "available".equals(status);
+		}
+
+		/** Registered, but its bytes have not arrived or have not been checked yet. */
+		public boolean pending() {
+			return "pending".equals(status);
 		}
 	}
 

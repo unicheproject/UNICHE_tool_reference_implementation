@@ -25,6 +25,7 @@ import tools.jackson.databind.JsonNode;
 
 import eu.uniche.tool.authoring.asset.AssetController.AssetView;
 import eu.uniche.tool.authoring.asset.AssetRow.Attribution;
+import eu.uniche.tool.authoring.asset.AssetRow.ExportRequest;
 import eu.uniche.tool.authoring.asset.AssetRow.RepositoryLink;
 import eu.uniche.tool.authoring.common.ApiException;
 import eu.uniche.tool.authoring.common.Sha256;
@@ -94,9 +95,18 @@ public class RepositoryAssetController {
 	 *
 	 * @param hasPreview whether {@code /preview} has an image for it
 	 * @param blocked why it cannot be imported, in words for the user; null when it can
+	 * @param blockedCode the same reason for programs, so that a UI can present "already here"
+	 * differently from "cannot be used": {@link Blocked#ALREADY_IMPORTED}, {@code FILE_PENDING},
+	 * {@code FILE_MISSING}, {@code UNSUPPORTED_TYPE}, {@code TOO_LARGE}, {@code NO_THUMBNAIL}
 	 */
 	public record SearchResult(String id, String title, String type, String creators, String license, String source,
-			boolean readOnly, boolean hasPreview, String blocked) {
+			boolean readOnly, boolean hasPreview, String blocked, String blockedCode) {
+	}
+
+	/** Why an asset cannot be imported: a stable code and a sentence for the user. */
+	record Blocked(String code, String message) {
+
+		static final String ALREADY_IMPORTED = "ALREADY_IMPORTED";
 	}
 
 	public record SearchPage(List<SearchResult> items, String nextCursor) {
@@ -123,28 +133,38 @@ public class RepositoryAssetController {
 		List<SearchResult> items = new ArrayList<>();
 		for (Asset asset : found) {
 			Attribution attribution = RepositoryMetadata.attribution(asset);
+			Blocked blocked = alreadyHere.contains(asset.id())
+					? new Blocked(Blocked.ALREADY_IMPORTED, "Already in this project.") : blocked(asset, assetKind);
 			items.add(new SearchResult(asset.id(), attribution.title(), RepositoryMetadata.type(asset),
 					attribution.creators(), attribution.license(), asset.source(), asset.readOnly(),
-					previewFile(asset) != null,
-					alreadyHere.contains(asset.id()) ? "Already in this project." : blocked(asset, assetKind)));
+					previewFile(asset) != null, blocked == null ? null : blocked.message(),
+					blocked == null ? null : blocked.code()));
 		}
 		return new SearchPage(items, page == null ? null : page.nextCursor());
 	}
 
-	/** Why this asset cannot be imported as this kind, judged from what the Repository declares. */
-	private String blocked(Asset asset, AssetKinds.Kind kind) {
+	/**
+	 * Why this asset cannot be imported as this kind, judged from what the Repository declares; null
+	 * when it can. A file that is still being uploaded is told apart from one that is missing: the
+	 * first is worth trying again later, the second is not.
+	 */
+	private Blocked blocked(Asset asset, AssetKinds.Kind kind) {
 		FileInfo primary = asset.file(RepositoryClient.PRIMARY);
 		if (primary == null) {
-			return "It has no file yet.";
+			FileInfo registered = asset.anyFile(RepositoryClient.PRIMARY);
+			return registered != null && registered.pending()
+					? new Blocked("FILE_PENDING", "Its file is still being uploaded to the UNICHE Repository. Try again later.")
+					: new Blocked("FILE_MISSING", "It has no file at the UNICHE Repository.");
 		}
 		if (!kind.mediaTypes().contains(primary.mediaType())) {
-			return "Its file type (" + primary.mediaType() + ") is not one this tool accepts.";
+			return new Blocked("UNSUPPORTED_TYPE",
+					"Its file type (" + primary.mediaType() + ") is not one this tool accepts.");
 		}
 		if (primary.sizeBytes() != null && primary.sizeBytes() > kind.maxBytes()) {
-			return "Its file is larger than this tool accepts.";
+			return new Blocked("TOO_LARGE", "Its file is larger than this tool accepts.");
 		}
 		if (kind.requiresThumbnail() && thumbnailFile(asset) == null) {
-			return "It has no thumbnail image.";
+			return new Blocked("NO_THUMBNAIL", "It has no thumbnail image.");
 		}
 		return null;
 	}
@@ -215,9 +235,10 @@ public class RepositoryAssetController {
 		AssetKinds.Kind kind = kinds.forRepositoryType(RepositoryMetadata.type(asset))
 			.orElseThrow(() -> new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "UNSUPPORTED_KIND",
 					"This tool does not handle assets of this type."));
-		String blocked = blocked(asset, kind);
+		Blocked blocked = blocked(asset, kind);
 		if (blocked != null) {
-			throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "NOT_IMPORTABLE", "This asset cannot be imported. " + blocked);
+			throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "NOT_IMPORTABLE",
+					"This asset cannot be imported. " + blocked.message());
 		}
 		FileInfo primary = asset.file(RepositoryClient.PRIMARY);
 		byte[] bytes = verified(primary, kind);
@@ -308,41 +329,101 @@ public class RepositoryAssetController {
 	/**
 	 * @param metadata the Repository's {@code AssetMetadata} object, as the export form filled it
 	 * @param visibility {@code private} (the default) or {@code public}
+	 * @param resume true to finish an unfinished export with the values it was started with; the
+	 * other fields are then not needed
 	 */
-	public record ExportRequest(JsonNode metadata, String visibility) {
+	public record ExportBody(JsonNode metadata, String visibility, Boolean resume) {
+	}
+
+	/**
+	 * What an export ended with, as the Repository answered it.
+	 *
+	 * @param asset the project asset, now linked; its attribution is the Repository's answer
+	 * @param visibility the visibility the Repository reports for the created asset
+	 * @param resumed whether this finished an export started earlier (with the values of then)
+	 */
+	public record ExportResult(AssetView asset, String visibility, boolean resumed) {
 	}
 
 	/**
 	 * Creates the asset at the Repository from the project's copy and records the link.
 	 *
 	 * <p>It cannot be undone from here: the tool never deletes at the Repository. That is why the
-	 * idempotency key is saved <b>before</b> the first attempt. Whatever fails afterwards, pressing
-	 * Export again repeats the same request with the same key, and the Repository answers with the
-	 * asset it already made instead of making another.
+	 * idempotency key is saved <b>before</b> the first attempt, together with the request itself.
+	 * Whatever fails afterwards, the next attempt repeats the same request with the same key, and
+	 * the Repository answers with the asset it already made instead of making another.
+	 *
+	 * <p>The request is saved because the Repository answers a repeated key with what the first
+	 * request made, whatever the repeat says. A retry with a changed title or visibility would
+	 * otherwise "succeed" with the old values. So while an export is unfinished, a different request
+	 * is refused ({@code EXPORT_PENDING}) and {@code resume} finishes the original.
 	 */
 	@PostMapping("/assets/{assetId}/export")
-	AssetView export(@PathVariable UUID projectId, @PathVariable UUID assetId, @RequestBody ExportRequest request) {
+	ExportResult export(@PathVariable UUID projectId, @PathVariable UUID assetId, @RequestBody ExportBody body) {
 		access.requireWritable(projectId);
 		AssetRow row = assetController.require(projectId, assetId);
 		if (row.linked()) {
-			throw ApiException.conflict("ALREADY_LINKED", "This asset is already linked to the UNICHE Repository.");
+			throw alreadyLinked();
 		}
 		AssetKinds.Kind kind = kinds.require(row.kind());
-		JsonNode metadata = request == null ? null : request.metadata();
-		RepositoryMetadata.requireExportable(metadata, kind);
-		String visibility = request.visibility() == null ? "private" : request.visibility();
-		if (!visibility.equals("private") && !visibility.equals("public")) {
-			throw ApiException.badRequest("INVALID_VISIBILITY", "Visibility is private or public.");
+
+		ExportRequest request;
+		UUID key = row.exportKey();
+		boolean firstAttempt = false;
+		if (body != null && Boolean.TRUE.equals(body.resume())) {
+			if (key == null || row.exportRequest() == null) {
+				throw ApiException.conflict("NOTHING_TO_RESUME", "There is no unfinished export of this asset to resume.");
+			}
+			request = row.exportRequest();
+		}
+		else {
+			request = requested(body, kind);
+			if (key == null) {
+				UUID candidate = UUID.randomUUID();
+				if (assets.startExport(projectId, assetId, candidate, request)) {
+					key = candidate;
+					firstAttempt = true;
+				}
+				else {
+					// Another request started (or finished) an export of this asset meanwhile.
+					row = assetController.require(projectId, assetId);
+					if (row.linked()) {
+						throw alreadyLinked();
+					}
+					key = row.exportKey();
+				}
+			}
+			if (!firstAttempt) {
+				if (row.exportRequest() == null) {
+					// Started before requests were recorded: what it was started with is unknown.
+					assets.recordLegacyExportRequest(projectId, assetId, key, request);
+				}
+				else if (!row.exportRequest().sameAs(request)) {
+					throw ApiException.conflict("EXPORT_PENDING", "An earlier export of this asset did not finish, and it "
+							+ "may already have created the asset at the UNICHE Repository. Resume it with the values it "
+							+ "was started with; they cannot be changed now.");
+				}
+				else {
+					request = row.exportRequest();
+				}
+			}
 		}
 
-		UUID key = row.exportKey();
-		if (key == null) {
-			key = UUID.randomUUID();
-			assets.setExportKey(projectId, assetId, key);
-		}
 		byte[] bytes = storage.load(row.storageKey()).orElseThrow(() -> ApiException.notFound("Asset not found."));
-		Asset created = repository.upload(metadata, visibility,
-				new Upload(bytes, row.contentType(), row.originalFilename()), key.toString());
+		Asset created;
+		try {
+			created = repository.upload(request.metadata(), request.visibility(),
+					new Upload(bytes, row.contentType(), row.originalFilename()), key.toString());
+		}
+		catch (RepositoryException ex) {
+			// A clear refusal of the very first attempt (invalid metadata, not allowed, too large)
+			// means nothing was created: forget the key, so that the user can correct the values.
+			// Anything else (no answer, a refusal of a repeat) may hide a created asset: keep it.
+			if (firstAttempt && ex.status().is4xxClientError()) {
+				assets.abandonExport(projectId, assetId, key);
+			}
+			throw ex;
+		}
 
 		// The thumbnail is a second file on the same version. On a retry it may be there already.
 		if (row.thumbnail() != null && created.file(RepositoryClient.THUMBNAIL) == null) {
@@ -357,7 +438,23 @@ public class RepositoryAssetController {
 				new RepositoryLink(created.id(), created.currentVersionId(), primary == null ? null : primary.id(),
 						Sha256.hex(bytes), RepositoryLink.EXPORTED, Instant.now(), currentUser.subject(),
 						RepositoryMetadata.attribution(created)));
-		return AssetView.of(assetController.require(projectId, assetId), currentUser.subject());
+		return new ExportResult(AssetView.of(assetController.require(projectId, assetId), currentUser.subject()),
+				created.visibility(), !firstAttempt);
+	}
+
+	/** The request in the body, checked; visibility defaults to private. */
+	private static ExportRequest requested(ExportBody body, AssetKinds.Kind kind) {
+		JsonNode metadata = body == null ? null : body.metadata();
+		RepositoryMetadata.requireExportable(metadata, kind);
+		String visibility = body.visibility() == null ? "private" : body.visibility();
+		if (!visibility.equals("private") && !visibility.equals("public")) {
+			throw ApiException.badRequest("INVALID_VISIBILITY", "Visibility is private or public.");
+		}
+		return new ExportRequest(metadata, visibility, Instant.now());
+	}
+
+	private static ApiException alreadyLinked() {
+		return ApiException.conflict("ALREADY_LINKED", "This asset is already linked to the UNICHE Repository.");
 	}
 
 }

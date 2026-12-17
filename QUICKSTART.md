@@ -123,7 +123,7 @@ The full description is in [docs/idp_integration](./docs/idp_integration/README.
    description.
 3. **Project.** Everyone with access can edit the **description** and add or remove **assets**.
    A manager can also **Rename**, upload or remove the **image**, and **Publish**.
-   - **Upload asset** opens a popup with two ways to add one. *Upload from your computer*: an
+   - **Add asset** opens a popup with two ways to add one. *Upload from your computer*: an
      image (PNG, JPEG or WebP, up to 10 MB), or a 3D model (`.glb`, up to 50 MB) together with a
      thumbnail image for it. *Search in UNICHE Repository*: type a title or creator, press
      Search, and **Import** a result; a copy is added to the project. Try "milkmaid" for an

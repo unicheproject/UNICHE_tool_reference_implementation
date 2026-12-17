@@ -4,12 +4,24 @@
 // once editing is offered.
 //
 // Only a title is required. Rows left empty are simply not sent (see metadata.ts).
+//
+// What a curator decides on every time (title, creators, rights) is shown; the rest of what the
+// Repository accepts is folded away under "More details", so that the form stays proportionate to
+// a quick export and complete for a careful one.
+import { useId } from 'vue'
 import RepeatList from './RepeatList.vue'
 import type { MetadataDraft } from './metadata'
 import { LANGUAGES, LICENSES, PLACE_ROLES } from './options'
 
 // The draft is edited in place; the parent made it for this form and reads it on submit.
-defineProps<{ draft: MetadataDraft; typeLabel: string }>()
+defineProps<{
+  draft: MetadataDraft
+  typeLabel: string
+  /** Shown under the title fields, which are then marked invalid. */
+  titleError?: string | null
+}>()
+
+const titleErrorId = useId()
 </script>
 
 <template>
@@ -23,10 +35,49 @@ defineProps<{ draft: MetadataDraft; typeLabel: string }>()
         <select v-model="item.lang" aria-label="Language of the title">
           <option v-for="language in LANGUAGES" :key="language.value" :value="language.value">{{ language.label }}</option>
         </select>
-        <input v-model="item.value" type="text" maxlength="500" aria-label="Title" :data-testid="index === 0 ? 'export-title' : undefined" />
+        <input
+          v-model="item.value"
+          type="text"
+          maxlength="500"
+          aria-label="Title"
+          :autofocus="index === 0"
+          :aria-invalid="titleError ? 'true' : undefined"
+          :aria-describedby="titleError ? titleErrorId : undefined"
+          :data-testid="index === 0 ? 'export-title' : undefined"
+        />
       </template>
     </RepeatList>
+    <p v-if="titleError" :id="titleErrorId" class="field-error" data-testid="export-title-error">{{ titleError }}</p>
 
+    <span class="field-label">Creators <small>(who made the object; leave empty if unknown)</small></span>
+    <RepeatList :items="draft.creators" :make="() => ({ name: '', role: '', uri: '' })" add-label="Add creator">
+      <template #default="{ item }">
+        <input v-model="item.name" type="text" placeholder="Name" aria-label="Creator name" />
+        <input v-model="item.role" type="text" placeholder="Role, e.g. photographer" aria-label="Creator role" />
+        <input v-model="item.uri" type="url" placeholder="Link (URI)" aria-label="Creator link" />
+      </template>
+    </RepeatList>
+  </fieldset>
+
+  <fieldset>
+    <legend>Rights</legend>
+    <label>
+      License
+      <select v-model="draft.license" data-testid="export-license">
+        <option value="">Not stated</option>
+        <option v-for="license in LICENSES" :key="license.value" :value="license.value">{{ license.label }}</option>
+      </select>
+    </label>
+    <label>
+      Copyright statement <small>(free text, as the rights holder wrote it)</small>
+      <textarea v-model="draft.copyrightStatement" rows="2"></textarea>
+    </label>
+  </fieldset>
+
+  <details class="more-fields">
+  <summary>More details <small>(optional: description, subjects, keywords, place, time)</small></summary>
+  <fieldset>
+    <legend>Description and subjects</legend>
     <span class="field-label">Description</span>
     <RepeatList :items="draft.descriptions" :make="() => ({ lang: 'en', value: '' })" add-label="Add description">
       <template #default="{ item }">
@@ -34,15 +85,6 @@ defineProps<{ draft: MetadataDraft; typeLabel: string }>()
           <option v-for="language in LANGUAGES" :key="language.value" :value="language.value">{{ language.label }}</option>
         </select>
         <textarea v-model="item.value" rows="3" aria-label="Description"></textarea>
-      </template>
-    </RepeatList>
-
-    <span class="field-label">Creators <small>(who made the object)</small></span>
-    <RepeatList :items="draft.creators" :make="() => ({ name: '', role: '', uri: '' })" add-label="Add creator">
-      <template #default="{ item }">
-        <input v-model="item.name" type="text" placeholder="Name" aria-label="Creator name" />
-        <input v-model="item.role" type="text" placeholder="Role, e.g. photographer" aria-label="Creator role" />
-        <input v-model="item.uri" type="url" placeholder="Link (URI)" aria-label="Creator link" />
       </template>
     </RepeatList>
 
@@ -98,18 +140,5 @@ defineProps<{ draft: MetadataDraft; typeLabel: string }>()
     </RepeatList>
   </fieldset>
 
-  <fieldset>
-    <legend>Rights</legend>
-    <label>
-      License
-      <select v-model="draft.license" data-testid="export-license">
-        <option value="">Not stated</option>
-        <option v-for="license in LICENSES" :key="license.value" :value="license.value">{{ license.label }}</option>
-      </select>
-    </label>
-    <label>
-      Copyright statement <small>(free text, as the rights holder wrote it)</small>
-      <textarea v-model="draft.copyrightStatement" rows="2"></textarea>
-    </label>
-  </fieldset>
+  </details>
 </template>

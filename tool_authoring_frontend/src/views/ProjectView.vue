@@ -7,7 +7,8 @@
 //   assets         live in this tool. Anyone who can open the project may add and remove them.
 //                  An asset comes from the user's computer or from the UNICHE Repository, and one
 //                  that came from the computer can be exported there. All of that happens in
-//                  popups; the page itself only shows the list and two icons per asset.
+//                  popups; the page itself only shows the list, two icons per asset, and a note on
+//                  an asset that was just added or whose export did not finish.
 //   publication    lives in this tool. Managers and admins only.
 //
 // Hiding a control is a courtesy. The backend checks every request again, and a refusal shows up
@@ -156,20 +157,34 @@ function togglePublished() {
 
 // --- assets (tool) ---
 
-// Which popup is open, and for which asset. One at a time.
+// Which popup is open, and for which asset. One at a time. By id: the list is reloaded while a
+// popup is open, and the popup must see the asset as it is now (linked, or with an unfinished export).
 const adding = ref(false)
-const showingInfo = ref<Asset | null>(null)
-const exporting = ref<Asset | null>(null)
+const showingInfoId = ref<string | null>(null)
+const exportingId = ref<string | null>(null)
+const showingInfo = computed(() => assets.value.find((a) => a.id === showingInfoId.value) ?? null)
+const exporting = computed(() => assets.value.find((a) => a.id === exportingId.value) ?? null)
+
+// Assets added since the page opened, so that they can be found in the list once the popup closes.
+const justAdded = ref(new Set<string>())
 
 const kindOf = (asset: Asset) => kinds.value.find((k) => k.name === asset.kind)
 
-/** After a popup added, imported or exported something: close it and show the list as it is now. */
-async function assetsChanged() {
-  adding.value = false
-  exporting.value = null
+/** After a popup added, imported or exported something: show the list as it is now. */
+async function reloadAssets() {
+  const before = new Set(assets.value.map((a) => a.id))
   await change(async () => {
     assets.value = await listAssets(props.projectId)
   })
+  for (const asset of assets.value) {
+    if (!before.has(asset.id)) justAdded.value.add(asset.id)
+  }
+}
+
+/** From the export popup's outcome straight to the Repository details of the same asset. */
+function showInfoAfterExport() {
+  showingInfoId.value = exportingId.value
+  exportingId.value = null
 }
 
 function deleteAsset(asset: Asset) {
@@ -272,7 +287,7 @@ function deleteAsset(asset: Asset) {
     <section>
       <div class="section-head">
         <h2>Assets</h2>
-        <button v-if="canEdit" type="button" :disabled="busy" data-testid="asset-add" @click="adding = true">Upload asset</button>
+        <button v-if="canEdit" type="button" :disabled="busy" data-testid="asset-add" @click="adding = true">Add asset</button>
       </div>
       <p v-if="assets.length === 0" class="empty" data-testid="no-assets">No assets yet.</p>
       <ul v-else class="assets" data-testid="assets">
@@ -281,6 +296,10 @@ function deleteAsset(asset: Asset) {
           <span class="filename" :title="asset.filename">
             <span v-if="asset.kind !== 'image'" class="badge muted">{{ kindOf(asset)?.label ?? asset.kind }}</span>
             {{ asset.filename }}
+          </span>
+          <span v-if="justAdded.has(asset.id)" class="asset-note" data-testid="asset-just-added">Just added</span>
+          <span v-if="asset.pendingExport" class="asset-note warning" data-testid="asset-export-unfinished">
+            Export to the Repository not finished
           </span>
           <!-- Attribution travels with a copy: shown here as it is in the public view. -->
           <span v-if="asset.repository" class="attribution" data-testid="asset-attribution">
@@ -294,10 +313,10 @@ function deleteAsset(asset: Asset) {
               v-if="asset.repository"
               type="button"
               class="icon-button"
-              title="Repository info"
-              aria-label="Repository info"
+              title="Source and rights"
+              :aria-label="`Source and rights of ${asset.filename}`"
               data-testid="asset-repository-info"
-              @click="showingInfo = asset"
+              @click="showingInfoId = asset.id"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>
             </button>
@@ -305,11 +324,11 @@ function deleteAsset(asset: Asset) {
               v-else-if="canEdit"
               type="button"
               class="icon-button"
-              title="Export to UNICHE Repository"
-              aria-label="Export to UNICHE Repository"
+              :title="asset.pendingExport ? 'Finish export to UNICHE Repository' : 'Export to UNICHE Repository'"
+              :aria-label="`${asset.pendingExport ? 'Finish export of' : 'Export'} ${asset.filename} to UNICHE Repository`"
               data-testid="asset-export"
               :disabled="busy"
-              @click="exporting = asset"
+              @click="exportingId = asset.id"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" /></svg>
             </button>
@@ -329,7 +348,7 @@ function deleteAsset(asset: Asset) {
     </section>
 
     <!-- Popups. Each is created when opened and removed when closed, so it always starts fresh. -->
-    <AddAssetDialog v-if="adding" :project-id="project.id" :kinds="kinds" @close="adding = false" @added="assetsChanged" />
+    <AddAssetDialog v-if="adding" :project-id="project.id" :kinds="kinds" @close="adding = false" @added="reloadAssets" />
     <RepositoryInfoDialog
       v-if="showingInfo && showingInfo.repository"
       :project-id="project.id"
@@ -337,18 +356,23 @@ function deleteAsset(asset: Asset) {
       :preview-path="assetPreviewPath(project.id, showingInfo)"
       :name="showingInfo.filename"
       :link="showingInfo.repository"
-      @close="showingInfo = null"
+      @close="showingInfoId = null"
     />
+    <!-- Keyed by asset: the popup stays the same instance while the list reloads behind it. -->
     <RepositoryExportDialog
       v-if="exporting"
+      :key="exporting.id"
       :project-id="project.id"
       :asset-id="exporting.id"
       :preview-path="assetPreviewPath(project.id, exporting)"
       :name="exporting.filename"
       :repository-type="kindOf(exporting)?.repositoryType ?? exporting.kind"
       :type-label="kindOf(exporting)?.label ?? exporting.kind"
-      @close="exporting = null"
-      @exported="assetsChanged"
+      :pending="exporting.pendingExport"
+      @close="exportingId = null"
+      @exported="reloadAssets"
+      @changed="reloadAssets"
+      @show-info="showInfoAfterExport"
     />
   </template>
 </template>

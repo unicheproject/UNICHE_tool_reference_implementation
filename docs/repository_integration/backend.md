@@ -49,8 +49,8 @@ Contract of the implementation, the same as for the Catalogue client:
   `/uploads/{uploadId}`, built here. A response must not be able to point the backend at another
   host.
 - It maps `400`, `403`, `404`, `409` (with its `code`), `412` and `413` to a `RepositoryException`
-  with that meaning, and **everything else to "unavailable"** (`503`): timeouts, `5xx`, a body it
-  cannot parse, and also `401`.
+  with that meaning; `401` to `502 REPOSITORY_AUTH_REJECTED` (see [Error mapping](#error-mapping));
+  and **everything else to "unavailable"** (`503`): timeouts, `5xx`, a body it cannot parse.
 - It reads both error shapes ([repository-api.md](./repository-api.md#errors)).
 - The metadata is carried as a JSON tree, not as typed fields: what the Repository sends reaches
   the UI whole, and a field it adds later is not lost on the way. `rawSource` is not read at all.
@@ -93,9 +93,10 @@ sent to the browser, only whether it is the current user.
 3. `search(q, kind.repositoryType, cursor)`.
 4. Answer a slim list. Per result: `id`, `title` (see [title choice](#choosing-a-title)), `type`,
    `creators`, `license`, `source`, `readOnly`, `hasPreview`, and `blocked`: null when the asset
-   can be imported, otherwise the reason in words (no file yet, a file type the kind does not
-   accept, a file over the limit, no thumbnail for a kind that needs one, already in this
-   project). Plus `nextCursor`.
+   can be imported, otherwise the reason in words, with the same reason as `blockedCode` for the
+   UI: `FILE_PENDING` (the primary file is registered but still `pending`; may work later),
+   `FILE_MISSING` (no primary file), `UNSUPPORTED_TYPE`, `TOO_LARGE`, `NO_THUMBNAIL` (for a kind
+   that needs one), `ALREADY_IMPORTED` (not a problem: the project has it). Plus `nextCursor`.
 
 `rawSource` and the file URLs never reach the browser.
 
@@ -134,15 +135,32 @@ sent to the browser, only whether it is the current user.
 2. Validate the least: the metadata is an object, `identity.type` is the asset's kind, there is a
    title; `visibility` is `private` (the default) or `public`. Everything else is the Repository's
    to judge, and its refusal reaches the user with its own words (`400 REPOSITORY_REJECTED`).
-3. Take the row's `export_idempotency_key`, creating and **saving it first** if there is none.
-4. `upload(metadata, visibility, file, key)`, with the SHA-256 of the stored bytes.
+3. If the row has no `export_idempotency_key`: **save a new key and the request** (metadata,
+   visibility, start time; column `export_request`) **first**, in one conditional `UPDATE … WHERE
+   export_idempotency_key IS NULL`. Two exports of the same asset at the same moment cannot both
+   win: the loser reads the winner's key and continues with it.
+   If the row already has a key (an earlier attempt did not finish), the request must be the saved
+   one: a different title, visibility or any other field is refused with `409 EXPORT_PENDING`, and
+   `{"resume": true}` finishes the saved request. (A key from before `export_request` existed gets
+   the current request recorded and continues as before.)
+4. `upload(metadata, visibility, file, key)`, with the SHA-256 of the stored bytes. If the very
+   first attempt is refused with a `4xx` (invalid metadata, not allowed, too large), nothing was
+   created: the key and request are cleared so that the user can correct the values.
 5. If the asset has a thumbnail and the returned asset has none: `addFile(…, thumbnail, …)`.
-6. Record the link (`exported`), the user's `sub`, and the attribution snapshot.
+6. Record the link (`exported`), the user's `sub`, and the attribution snapshot taken from the
+   Repository's answer. The answer is `{asset, visibility, resumed}`: the project asset, the
+   visibility the Repository reports, and whether an earlier attempt was finished.
 
-A failure after step 3 leaves the key on the row, so pressing Export again repeats the same request
-and can never create a second asset at the Repository (*verified*: the same key returns the same
-asset). A failure at step 5 is reported, and a retry runs step 4 (a no-op at the Repository) and
-step 5 again.
+A failure after step 3 (other than the refusal in step 4) leaves the key and request on the row,
+and the asset list shows it as `pendingExport` (`title`, `visibility`, `startedAt`). Repeating the
+request can never create a second asset at the Repository (*verified*: the same key returns the
+same asset). Why the request is saved too: the Repository answers a repeated key with what the
+**first** request made, whatever the repeat says, so a retry with a changed title would have
+"succeeded" with the old one. A failure at step 5 is reported, and a retry runs step 4 (a no-op at
+the Repository) and step 5 again.
+
+Not covered: two simultaneous requests that both continue an unfinished export with the same key
+may both add the thumbnail of a 3D model (step 5), leaving a second thumbnail file on that version.
 
 An export is not reversible from the tool: there is no un-export, and deleting the project asset
 leaves the Repository asset where it is.
@@ -177,7 +195,7 @@ otherwise the first entry. The info popup shows all of them.
 | From the Repository | The tool answers |
 |---|---|
 | `400` | `400 REPOSITORY_REJECTED`, with the Repository's message (it names the offending field) |
-| `401` | `503`. The tool already validated this token, so a refusal is a platform problem, not the user's. |
+| `401` | `502 REPOSITORY_AUTH_REJECTED`. The tool accepted this token a moment ago, so it is not this API's `401` (which would send the browser to the IdP mid-task). Kept apart from `503`: retrying the same call does not help; signing in again may, and if not, the platform's configuration does. |
 | `403` | `403` |
 | `404` | `404` (info route: `200` with `available: false`, also for `403`) |
 | `409` | `409` with `REPOSITORY_` + the Repository's `code` in upper case |
@@ -194,7 +212,9 @@ otherwise the first entry. The info popup shows all of them.
   bytes, link, snapshot, duplicate, 3D with thumbnail, missing thumbnail); imports that must store
   nothing (checksum mismatch, declared oversize, disguised bytes, unknown type, bad id, Repository
   down, refused token); info (live, newer version, gone, not linked); export (validation, failed
-  first attempt, idempotent retry, private by default, already linked, thumbnail resume); delete
-  and the public routes make no Repository call.
+  first attempt, idempotent retry, private by default, already linked, thumbnail resume; a lost
+  answer resumed only with the original values; a refused first attempt can be corrected; six
+  simultaneous exports share one key and create one asset); why a result cannot be imported
+  (`blockedCode`); a refused token is `502`; delete and the public routes make no Repository call.
 - `make e2e` imports from the live Repository in the test project. The export step is opt-in
   (`E2E_REPOSITORY_EXPORT=1`), because it leaves an asset there.
