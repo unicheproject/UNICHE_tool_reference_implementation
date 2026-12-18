@@ -59,8 +59,8 @@ nobody is authorized and nothing is provisioned.
 | Method | Answers | Used by |
 |---|---|---|
 | `requireProject(id)` | the project, or `404` / `401` / `503` | every read |
-| `requireWritable(id)` | the same, and `409 PROJECT_ARCHIVED` for an archived project | every change |
-| `requireManager(id)` | the same, and `403` unless the user manages the organisation | publication |
+| `requireWritable(id)` | the same, `409 PROJECT_ARCHIVED` for an archived project, and `403` without the edit right (`permissions.edit`; absent from an older Catalogue = allowed, as before) | every change |
+| `requireManager(id)` | the same, and `403` unless the user manages the organisation (never just a member or curator) | publication |
 
 `requireProject` calls `GET /projects/{id}` with the user's token, answers `404` for a project
 whose `tool.slug` is not `TOOL_SLUG`, upserts the companion row and returns both. There is no other
@@ -91,16 +91,16 @@ the Catalogue.
 | Route | Does | Who |
 |---|---|---|
 | `GET /organisations` | the organisations the user can work in | any user |
-| `GET /organisations/{orgId}` | name, `hasImage`, `canManage` | anyone who can see it |
+| `GET /organisations/{orgId}` | name, `hasImage`, `canManage`, `canCreateProject` | anyone who can see it |
 | `GET /organisations/{orgId}/image` | the organisation's image, from the Catalogue | anyone who can see it |
 | `GET /organisations/{orgId}/projects` | its projects of this tool, with the tool's fields | anyone who can see it |
-| `POST /organisations/{orgId}/projects` | create-up `{name, slug, description}` | manager, admin |
+| `POST /organisations/{orgId}/projects` | create-up `{name, slug, description}` | manager, member, admin |
 | `GET /projects/{id}` | open: access check, lazy provisioning | anyone with access |
-| `PUT /projects/{id}/title` | rename in the Catalogue `{name}` | manager, admin |
-| `PUT /projects/{id}/description` | tool field `{description}` | anyone with access |
-| `PUT /projects/{id}/publication` | tool field `{published}` | manager, admin (checked by the tool) |
+| `PUT /projects/{id}/title` | rename in the Catalogue `{name}` | whoever may edit the project |
+| `PUT /projects/{id}/description` | tool field `{description}` | whoever may edit the project |
+| `PUT /projects/{id}/publication` | tool field `{published}` | manager of the organisation, admin (checked by the tool) |
 | `GET /projects/{id}/image` | the project image, from the Catalogue | anyone with access |
-| `POST`, `DELETE /projects/{id}/image` | set or remove it in the Catalogue | manager, admin |
+| `POST`, `DELETE /projects/{id}/image` | set or remove it in the Catalogue | whoever may edit the project |
 | `GET`, `POST /projects/{id}/assets` | list, upload (multipart part `file`) | anyone with access |
 | `GET /projects/{id}/assets/{assetId}/content` | the bytes | anyone with access |
 | `DELETE /projects/{id}/assets/{assetId}` | remove | anyone with access |
@@ -109,8 +109,10 @@ the Catalogue.
 | `GET /public/projects/{id}/image` | the public copy of its image | anonymous |
 | `GET /public/projects/{id}/assets/{assetId}/content` | the bytes of one of its assets | anonymous |
 
-"Manager, admin" in rows that go to the Catalogue is the Catalogue's decision: the backend
-forwards the call and passes a `403` on. Each kind of change has its own route because each has a
+"Whoever may edit the project" means managers of the organisation, its curators, its creator while
+a member, and admins; for rows that go to the Catalogue it is the Catalogue's decision: the backend
+forwards the call and passes a `403` on. Project responses carry `canManage` (manager or admin),
+`canEditDetails` (title and image) and `canPublish` as hints for the UI. Each kind of change has its own route because each has a
 different owner and a different rule; one `PUT /projects/{id}` would have to split the body and
 could half-succeed.
 
@@ -184,12 +186,16 @@ admin restored it).
 No test needs the live Catalogue or the live IdP.
 
 - `StubCatalogue` is a local HTTP server that answers the endpoints the tool uses and applies the
-  platform rule (admin, manager, curator) to the token's subject, as `TestIdp` stands in for
-  Keycloak. It records the `Authorization` headers it receives.
+  platform rule (admin, manager, member, curator) to the token's subject, as `TestIdp` stands in
+  for Keycloak. It records the `Authorization` headers it receives. With `legacy` set it answers
+  like a Catalogue older than the role model.
 - `ToolFlowTest` runs the whole backend against both: the **same token** arrives at the Catalogue;
   the list is filtered by tool; opening provisions the row; a project of another tool is `404`; a
-  stranger's `404` retires nothing and a manager's does; create-up adds `toolSlug`; a curator is
-  refused create, rename, image and publication; public routes make no Catalogue call; an
+  stranger's `404` retires nothing and a manager's does; create-up adds `toolSlug`; a curator's
+  view is unchanged and they may rename and change the image but not create or publish; a member
+  creates and edits their projects but never publishes, and their partial list (or departure)
+  retires nothing; roles are judged per organisation; against an older Catalogue the previous
+  behaviour holds; public routes make no Catalogue call; an
   unpublished project is not public; uploads that are not images are refused; a failing Catalogue
   gives `503` and provisions nothing; an archived project is read-only.
 - The database is the real PostgreSQL of the stack, in a schema created for the run and dropped

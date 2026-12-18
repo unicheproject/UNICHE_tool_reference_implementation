@@ -59,10 +59,12 @@ public class OrganisationController {
 	}
 
 	/**
-	 * @param canManage the user may create projects here (manager of the organisation or platform
-	 * admin). A hint for the UI; the Catalogue decides when a project is actually created.
+	 * @param canManage the user manages the organisation (manager or platform admin)
+	 * @param canCreateProject the user may create projects here (manager, member or platform admin).
+	 * Hints for the UI; the Catalogue decides when a project is actually created.
 	 */
-	public record OrganisationView(UUID id, String name, String slug, boolean hasImage, boolean canManage) {
+	public record OrganisationView(UUID id, String name, String slug, boolean hasImage, boolean canManage,
+			boolean canCreateProject) {
 	}
 
 	public record CreateProjectRequest(String name, String slug, String description) {
@@ -106,6 +108,8 @@ public class OrganisationController {
 		if (canManage) {
 			// A manager sees every project of the organisation, so a row that is not in this list
 			// belongs to a project deleted elsewhere. Retire it now rather than wait for a sweep.
+			// Members and curators see a subset (what they created or curate), so their list proves
+			// nothing about the rest and must never retire, hide or unpublish anything.
 			projects.softDeleteMissing(orgId, ids);
 		}
 		Map<UUID, ProjectRow> rows = projects.findAll(ids)
@@ -117,8 +121,8 @@ public class OrganisationController {
 	/**
 	 * Creates a project in the Catalogue, for this tool, and then its companion row ("create-up").
 	 * The tool slug comes from configuration, never from the request: a browser cannot create a
-	 * project for another tool through this route. A user who does not manage the organisation gets
-	 * the Catalogue's 403.
+	 * project for another tool through this route. Managers and members of the organisation may
+	 * create (the Catalogue records the creator); anyone else gets the Catalogue's 403.
 	 */
 	@PostMapping("/{orgId}/projects")
 	@ResponseStatus(HttpStatus.CREATED)
@@ -142,7 +146,8 @@ public class OrganisationController {
 
 	private OrganisationView view(CatalogueModel.Organisation organisation) {
 		return new OrganisationView(organisation.id(), organisation.name(), organisation.slug(),
-				organisation.hasImage(), permissions.canManage(organisation.id()));
+				organisation.hasImage(), permissions.canManage(organisation.id()),
+				permissions.canCreateProject(organisation.id()));
 	}
 
 }

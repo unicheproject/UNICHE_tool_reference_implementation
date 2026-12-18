@@ -1,14 +1,16 @@
 <script setup lang="ts">
 // Third page: one project.
 //
-//   title, image   live in the Catalogue. Only a manager of the organisation (or an admin) may
-//                  change them, so the controls are offered only when project.canManage is true.
-//   description    lives in this tool. Anyone who can open the project may change it.
-//   assets         live in this tool. Anyone who can open the project may add and remove them.
+//   title, image   live in the Catalogue. Whoever may edit the project (a manager of the
+//                  organisation, its curators, its creator while a member, an admin) may change
+//                  them; the controls follow project.canEditDetails.
+//   description    lives in this tool. Anyone who may edit the project may change it.
+//   assets         live in this tool. Anyone who may edit the project may add and remove them.
 //                  An asset comes from the user's computer or from the UNICHE Repository, and one
 //                  that came from the computer can be exported there. All of that happens in
 //                  popups; the page itself only shows the list and two icons per asset.
-//   publication    lives in this tool. Managers and admins only.
+//   publication    lives in this tool. Managers of the organisation and admins only
+//                  (project.canPublish); never a member, even the creator, or a curator.
 //
 // Hiding a control is a courtesy. The backend checks every request again, and a refusal shows up
 // here as a message.
@@ -56,7 +58,9 @@ const actionError = ref<unknown>(null)
 const busy = ref(false)
 
 const canEdit = computed(() => project.value !== null && !project.value.readOnly)
-const canManage = computed(() => canEdit.value && project.value!.canManage)
+// Title and image. `?? canManage` keeps the page right against a backend from before canEditDetails.
+const canEditDetails = computed(() => canEdit.value && (project.value!.canEditDetails ?? project.value!.canManage))
+const canPublish = computed(() => canEdit.value && (project.value!.canPublish ?? project.value!.canManage))
 
 async function load() {
   loadError.value = null
@@ -208,7 +212,7 @@ function deleteAsset(asset: Asset) {
       </form>
       <template v-else>
         <h1 data-testid="project-title">{{ project.name }}</h1>
-        <button v-if="canManage" type="button" data-testid="title-edit" @click="editingTitle = true">Rename</button>
+        <button v-if="canEditDetails" type="button" data-testid="title-edit" @click="editingTitle = true">Rename</button>
       </template>
     </div>
 
@@ -224,7 +228,7 @@ function deleteAsset(asset: Asset) {
           <template v-else>Only people with access to the project can see it.</template>
         </p>
       </div>
-      <button v-if="canManage" type="button" :disabled="busy" data-testid="publication-toggle" @click="togglePublished">
+      <button v-if="canPublish" type="button" :disabled="busy" data-testid="publication-toggle" @click="togglePublished">
         {{ project.published ? 'Unpublish' : 'Publish' }}
       </button>
     </section>
@@ -241,7 +245,7 @@ function deleteAsset(asset: Asset) {
         data-testid="project-image"
       />
       <p v-else class="empty" data-testid="no-project-image">No image.</p>
-      <div v-if="canManage" class="actions">
+      <div v-if="canEditDetails" class="actions">
         <label class="button">
           {{ project.hasImage ? 'Replace image' : 'Upload image' }}
           <input type="file" :accept="ACCEPTED_IMAGES" :disabled="busy" data-testid="project-image-input" @change="replaceImage" />
@@ -250,7 +254,7 @@ function deleteAsset(asset: Asset) {
           Remove image
         </button>
       </div>
-      <p v-else-if="canEdit" class="hint">Only a manager of the organisation can change the title and the image.</p>
+      <p v-else-if="canEdit" class="hint">You cannot change the title or the image of this project.</p>
     </section>
 
     <!-- Description -->

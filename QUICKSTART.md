@@ -118,11 +118,13 @@ The full description is in [docs/idp_integration](./docs/idp_integration/README.
    you manage, and those in which a project was shared with you. With neither, it says "No
    organisation found".
 2. **Organisation.** Click one. You see its name, its image if it has one in the Catalogue, and
-   its projects of this tool. A manager (or platform admin) also sees **New project**: give a
+   its projects of this tool. A manager or member (or platform admin) also sees **New project**: give a
    title and a slug (derived from the title; it cannot be changed later) and optionally a
    description.
-3. **Project.** Everyone with access can edit the **description** and add or remove **assets**.
-   A manager can also **Rename**, upload or remove the **image**, and **Publish**.
+3. **Project.** Whoever may edit the project (its curators, its creator while a member, managers
+   of the organisation, admins) can edit the **description**, add or remove **assets**, **Rename**
+   and upload or remove the **image**. Only a manager of the organisation (or an admin) can
+   **Publish**.
    - **Upload asset** opens a popup with two ways to add one. *Upload from your computer*: an
      image (PNG, JPEG or WebP, up to 10 MB), or a 3D model (`.glb`, up to 50 MB) together with a
      thumbnail image for it. *Search in UNICHE Repository*: type a title or creator, press
@@ -170,8 +172,10 @@ make e2e
 `make e2e` drives a headless browser through everything above, against the **live** IdP and
 Catalogue: as a manager (or admin) it creates one project named "Ref-impl e2e test" in
 `E2E_ORGANISATION`, renames it, sets its image, edits it, publishes it and checks the experience
-app; as a second user who manages nothing it checks that the manager-only controls are absent and
-that the API refuses the same actions with `403`. The project is reused on later runs and never
+app; as a second user who manages nothing (a curator of the project) it checks that the
+manager-only controls are absent and that the API refuses the same actions with `403`. Which
+controls a curator gets follows the Catalogue it talks to: with the role model (projects carry
+`permissions`) a curator may rename and change the image, before it they could not. The project is reused on later runs and never
 deleted, and no other project is touched. Two things it needs that nothing else here does: Node 20
 or newer on the host, and a Chromium (`npx playwright install chromium`, or `E2E_CHROMIUM`).
 

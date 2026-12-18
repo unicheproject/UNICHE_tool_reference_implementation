@@ -38,9 +38,9 @@ A project in this template is deliberately simple: a title, an image, a long des
 set of assets (images and 3D models), uploaded or imported from the UNICHE Repository.
 
 - **Authoring**: choose an organisation → see its projects and create one → edit a project
-  (title, image, description, assets) and publish it. Managers of an organisation create, rename,
-  set the image and publish; curators edit the description and the assets of projects shared with
-  them.
+  (title, image, description, assets) and publish it. Managers of an organisation create projects
+  and edit and publish all of them; members create projects and edit the ones they created;
+  curators edit the projects shared with them. Only managers (and admins) publish.
 - **Experience**: anyone sees the published projects.
 
 Organisations, projects, titles and project images live in the Catalogue; descriptions, assets and

@@ -63,6 +63,9 @@ class ToolFlowTest {
 
 	private static final String STRANGER = "00000000-0000-4000-8000-0000000000d4";
 
+	/** An organisation member of the museum (creates projects, works on the ones they created). */
+	private static final String MEMBER = "00000000-0000-4000-8000-0000000000e5";
+
 	/** The smallest thing the validator accepts as a PNG: the signature and some bytes. */
 	private static final byte[] PNG = { (byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4 };
 
@@ -145,6 +148,7 @@ class ToolFlowTest {
 		catalogue.admin(ADMIN);
 		catalogue.manager(MANAGER, museum);
 		catalogue.curator(CURATOR, tour.id);
+		catalogue.member(MEMBER, museum);
 	}
 
 	private static String tokenOf(String subject) {
@@ -300,6 +304,149 @@ class ToolFlowTest {
 		assertThat(catalogue.requestCount()).isZero();
 	}
 
+	// --- what a curator sees (captured before the role model changed; must stay the same) ---
+
+	/**
+	 * A curator's view of the tool: the organisation of their project (not managed), only the project
+	 * they curate in its list, the project itself with its tool fields editable and no publication
+	 * right, and a partial list that never retires anyone else's project.
+	 */
+	@Test
+	void aCuratorsViewOfTheToolIsPreserved() throws Exception {
+		StubCatalogue.Project uncurated = catalogue.project(museum, "Greek Tour", TOOL);
+		mvc.perform(as(MANAGER, get("/api/v1/projects/{id}", uncurated.id))).andExpect(status().isOk());
+		assertThat(rowExists(uncurated.id)).isTrue();
+
+		mvc.perform(as(CURATOR, get("/api/v1/organisations")))
+			.andExpect(jsonPath("$", hasSize(1)))
+			.andExpect(jsonPath("$[0].id").value(museum.toString()))
+			.andExpect(jsonPath("$[0].canManage").value(false));
+		mvc.perform(as(CURATOR, get("/api/v1/organisations/{id}/projects", museum)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$", hasSize(1)))
+			.andExpect(jsonPath("$[0].id").value(tour.id.toString()))
+			.andExpect(jsonPath("$[0].canManage").value(false));
+		// The curator's list is partial: the project they cannot see keeps its row.
+		assertThat(rowExists(uncurated.id)).isTrue();
+
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}", tour.id)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.name").value("Roman Tour"))
+			.andExpect(jsonPath("$.readOnly").value(false))
+			.andExpect(jsonPath("$.canManage").value(false));
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}", uncurated.id))).andExpect(status().isNotFound());
+		assertThat(rowExists(uncurated.id)).isTrue();
+		mvc.perform(json(as(CURATOR, put("/api/v1/projects/{id}/description", tour.id)), new Description("Mine.")))
+			.andExpect(status().isOk());
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/assets", tour.id))).andExpect(status().isOk());
+		mvc.perform(json(as(CURATOR, put("/api/v1/projects/{id}/publication", tour.id)), new Publication(true)))
+			.andExpect(status().isForbidden());
+		// What changed for curators is only the approved edit right: title and image, never publication.
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}", tour.id)))
+			.andExpect(jsonPath("$.canEditDetails").value(true))
+			.andExpect(jsonPath("$.canPublish").value(false));
+		mvc.perform(as(CURATOR, get("/api/v1/organisations/{id}", museum)))
+			.andExpect(jsonPath("$.canCreateProject").value(false));
+	}
+
+	// --- organisation members, several roles, an older Catalogue ---
+
+	@Test
+	void aMemberCreatesProjectsAndEditsThemButNeverPublishes() throws Exception {
+		mvc.perform(as(MEMBER, get("/api/v1/organisations/{id}", museum)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.canManage").value(false))
+			.andExpect(jsonPath("$.canCreateProject").value(true));
+		String created = mvc.perform(json(as(MEMBER, post("/api/v1/organisations/{id}/projects", museum)),
+				new NewProject("Members Tour", "members-tour", null)))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.canManage").value(false))
+			.andExpect(jsonPath("$.canEditDetails").value(true))
+			.andExpect(jsonPath("$.canPublish").value(false))
+			.andReturn().getResponse().getContentAsString();
+		UUID id = UUID.fromString(JSON.readTree(created).get("id").asString());
+
+		mvc.perform(json(as(MEMBER, put("/api/v1/projects/{id}/title", id)), new Title("Members Tour 2")))
+			.andExpect(status().isOk());
+		mvc.perform(as(MEMBER, multipart("/api/v1/projects/{id}/image", id)
+			.file(new MockMultipartFile("file", "cover.png", "image/png", PNG)))).andExpect(status().isOk());
+		mvc.perform(json(as(MEMBER, put("/api/v1/projects/{id}/description", id)), new Description("Ours.")))
+			.andExpect(status().isOk());
+		// Being the creator does not grant publication: only a manager of the organisation publishes.
+		mvc.perform(json(as(MEMBER, put("/api/v1/projects/{id}/publication", id)), new Publication(true)))
+			.andExpect(status().isForbidden());
+		mvc.perform(json(as(MANAGER, put("/api/v1/projects/{id}/publication", id)), new Publication(true)))
+			.andExpect(status().isOk());
+		// A project another member could see is not this member's: the curated tour stays hidden.
+		mvc.perform(as(MEMBER, get("/api/v1/projects/{id}", tour.id))).andExpect(status().isNotFound());
+	}
+
+	@Test
+	void aMembersPartialListNeverRetiresHidesOrUnpublishesOtherProjects() throws Exception {
+		publishTour();
+		catalogue.createdBy(catalogue.project(museum, "Own Tour", TOOL).id, MEMBER);
+		mvc.perform(as(MEMBER, get("/api/v1/organisations/{id}/projects", museum)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$", hasSize(1)))
+			.andExpect(jsonPath("$[0].name").value("Own Tour"));
+		// The tour is missing from the member's list only because they cannot see it.
+		assertThat(rowExists(tour.id)).isTrue();
+		mvc.perform(get("/api/v1/public/projects/{id}", tour.id)).andExpect(status().isOk());
+		mvc.perform(as(MEMBER, get("/api/v1/projects/{id}", tour.id))).andExpect(status().isNotFound());
+		assertThat(rowExists(tour.id)).isTrue();
+		mvc.perform(as(MANAGER, get("/api/v1/organisations/{id}/projects", museum))).andExpect(jsonPath("$", hasSize(2)));
+	}
+
+	@Test
+	void aMemberWhoLeavesLosesTheirProjectButCannotRetireIt() throws Exception {
+		StubCatalogue.Project own = catalogue.project(museum, "Own Tour", TOOL);
+		catalogue.createdBy(own.id, MEMBER);
+		mvc.perform(as(MEMBER, get("/api/v1/projects/{id}", own.id))).andExpect(status().isOk());
+		mvc.perform(json(as(MANAGER, put("/api/v1/projects/{id}/publication", own.id)), new Publication(true)))
+			.andExpect(status().isOk());
+
+		catalogue.leave(MEMBER, museum);
+		Thread.sleep(5100); // let the short access cache expire
+		mvc.perform(as(MEMBER, get("/api/v1/projects/{id}", own.id))).andExpect(status().isNotFound());
+		assertThat(rowExists(own.id)).isTrue();
+		mvc.perform(get("/api/v1/public/projects/{id}", own.id)).andExpect(status().isOk());
+		mvc.perform(as(MANAGER, get("/api/v1/projects/{id}", own.id))).andExpect(status().isOk());
+	}
+
+	@Test
+	void rolesInDifferentOrganisationsAreJudgedPerOrganisation() throws Exception {
+		catalogue.manager(MEMBER, otherOrg);
+		StubCatalogue.Project elsewhere = catalogue.project(otherOrg, "Managed Elsewhere", TOOL);
+		StubCatalogue.Project own = catalogue.project(museum, "Own Tour", TOOL);
+		catalogue.createdBy(own.id, MEMBER);
+
+		mvc.perform(json(as(MEMBER, put("/api/v1/projects/{id}/publication", elsewhere.id)), new Publication(true)))
+			.andExpect(status().isOk());
+		mvc.perform(json(as(MEMBER, put("/api/v1/projects/{id}/publication", own.id)), new Publication(true)))
+			.andExpect(status().isForbidden());
+		mvc.perform(as(MEMBER, get("/api/v1/organisations")))
+			.andExpect(jsonPath("$", hasSize(2)))
+			.andExpect(jsonPath("$[?(@.name == 'Test Museum')].canManage").value(false))
+			.andExpect(jsonPath("$[?(@.name == 'Other Org')].canManage").value(true));
+	}
+
+	@Test
+	void againstAnOlderCatalogueTheToolKeepsItsPreviousBehaviour() throws Exception {
+		catalogue.legacy = true;
+		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}", tour.id)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.canEditDetails").value(false))
+			.andExpect(jsonPath("$.canPublish").value(false));
+		mvc.perform(json(as(CURATOR, put("/api/v1/projects/{id}/description", tour.id)), new Description("Still.")))
+			.andExpect(status().isOk());
+		mvc.perform(json(as(CURATOR, put("/api/v1/projects/{id}/title", tour.id)), new Title("Nope")))
+			.andExpect(status().isForbidden());
+		mvc.perform(as(MANAGER, get("/api/v1/projects/{id}", tour.id)))
+			.andExpect(jsonPath("$.canEditDetails").value(true))
+			.andExpect(jsonPath("$.canPublish").value(true));
+		mvc.perform(as(MEMBER, get("/api/v1/organisations"))).andExpect(jsonPath("$", hasSize(0)));
+	}
+
 	// --- create ---
 
 	@Test
@@ -320,7 +467,7 @@ class ToolFlowTest {
 		mvc.perform(json(as(CURATOR, post("/api/v1/organisations/{id}/projects", museum)),
 				new NewProject("Mine", "mine", null)))
 			.andExpect(status().isForbidden())
-			.andExpect(jsonPath("$.message").value("Manager of the organisation required"));
+			.andExpect(jsonPath("$.message").value("Not allowed for this user"));
 	}
 
 	@Test
@@ -338,14 +485,18 @@ class ToolFlowTest {
 	// --- title, description, image ---
 
 	@Test
-	void aManagerRenamesInTheCatalogueAndACuratorIsRefusedThere() throws Exception {
+	void managersAndCuratorsRenameInTheCatalogueAndOthersAreRefused() throws Exception {
 		mvc.perform(json(as(MANAGER, put("/api/v1/projects/{id}/title", tour.id)), new Title("Roman Baths")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.name").value("Roman Baths"));
 		assertThat(tour.name).isEqualTo("Roman Baths");
-		mvc.perform(json(as(CURATOR, put("/api/v1/projects/{id}/title", tour.id)), new Title("Hijacked")))
-			.andExpect(status().isForbidden());
-		assertThat(tour.name).isEqualTo("Roman Baths");
+		// A curator may edit the project assigned to them, title included.
+		mvc.perform(json(as(CURATOR, put("/api/v1/projects/{id}/title", tour.id)), new Title("Roman Baths, curated")))
+			.andExpect(status().isOk());
+		assertThat(tour.name).isEqualTo("Roman Baths, curated");
+		mvc.perform(json(as(STRANGER, put("/api/v1/projects/{id}/title", tour.id)), new Title("Hijacked")))
+			.andExpect(status().isNotFound());
+		assertThat(tour.name).isEqualTo("Roman Baths, curated");
 		mvc.perform(json(as(MANAGER, put("/api/v1/projects/{id}/title", tour.id)), new Title("  ")))
 			.andExpect(status().isBadRequest());
 	}
@@ -365,8 +516,11 @@ class ToolFlowTest {
 	@Test
 	void theProjectImageLivesInTheCatalogue() throws Exception {
 		mvc.perform(as(CURATOR, get("/api/v1/projects/{id}/image", tour.id))).andExpect(status().isNotFound());
+		mvc.perform(as(STRANGER, multipart("/api/v1/projects/{id}/image", tour.id)
+			.file(new MockMultipartFile("file", "cover.png", "image/png", PNG)))).andExpect(status().isNotFound());
 		mvc.perform(as(CURATOR, multipart("/api/v1/projects/{id}/image", tour.id)
-			.file(new MockMultipartFile("file", "cover.png", "image/png", PNG)))).andExpect(status().isForbidden());
+			.file(new MockMultipartFile("file", "cover.png", "image/png", OTHER_PNG)))).andExpect(status().isOk());
+		assertThat(tour.image).isEqualTo(OTHER_PNG);
 		mvc.perform(as(MANAGER, multipart("/api/v1/projects/{id}/image", tour.id)
 			.file(new MockMultipartFile("file", "cover.png", "image/png", PNG))))
 			.andExpect(status().isOk())

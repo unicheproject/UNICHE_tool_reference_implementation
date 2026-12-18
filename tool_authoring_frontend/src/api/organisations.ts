@@ -8,8 +8,10 @@ export interface Organisation {
   name: string
   slug: string
   hasImage: boolean
-  /** The user may create projects here. A hint for the UI; the server decides. */
+  /** The user manages the organisation (manager or admin). A hint for the UI; the server decides. */
   canManage: boolean
+  /** The user may create projects here (manager, member or admin). A hint for the UI. */
+  canCreateProject: boolean
 }
 
 export interface NewProject {

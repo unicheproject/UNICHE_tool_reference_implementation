@@ -28,12 +28,14 @@ new origin to register anywhere.
 | `/?project={uuid}` | the Portal's deep link; goes to `/projects/{uuid}` |
 
 **Organisations.** The list is what the Catalogue lets the user reach: organisations they manage
-and organisations in which a project was shared with them (all of them for a platform admin). So
+or are a member of, and organisations in which a project was shared with them (all of them for a
+platform admin). So
 every entry is eligible, and when there is none the page says "No organisation found". An
 organisation with an image in the Catalogue shows it next to its name, here and on its own page.
 
 **Organisation.** Name, image, and the projects of this tool the user can see: all of them for a
-manager, the shared ones for a curator. **New project** is offered when `canManage` is true. The
+manager; for a member the ones they created or curate, for a curator the shared ones. **New
+project** is offered when `canCreateProject` is true (managers and members). The
 form asks for a title, a slug and a description. The slug follows the title as the user types
 (lower case, hyphens) and stays editable; it must match `[a-z0-9][a-z0-9-]{1,62}` and cannot be
 changed later, which the form says. A slug that is taken comes back as the Catalogue's message.
@@ -42,13 +44,15 @@ changed later, which the form says. A slug that is taken comes back as the Catal
 
 | Part | Lives in | Who changes it |
 |---|---|---|
-| title | Catalogue | manager, admin |
-| image | Catalogue (the project's branding image) | manager, admin |
-| description (plain text) | tool | anyone with access |
-| assets (images) | tool | anyone with access |
-| published | tool | manager, admin |
+| title | Catalogue | whoever may edit the project |
+| image | Catalogue (the project's branding image) | whoever may edit the project |
+| description (plain text) | tool | whoever may edit the project |
+| assets (images) | tool | whoever may edit the project |
+| published | tool | manager of the organisation, admin |
 
-Controls a user may not use are not rendered (`project.canManage`). An archived project is shown
+"Whoever may edit the project": managers of the organisation, its curators, its creator while a
+member, admins. Controls a user may not use are not rendered (`project.canEditDetails` for title
+and image, `project.canPublish` for publication). An archived project is shown
 without any controls. Each part saves on its own, so nothing is half-saved.
 
 ### Deep links

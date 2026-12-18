@@ -28,22 +28,22 @@ does not call is marked.
 
 | Endpoint | Who may call | Used for |
 |---|---|---|
-| `GET /me/authorization` | any user | whether the caller manages an organisation (`canManage`, publication) |
+| `GET /me/authorization` | any user | whether the caller manages an organisation (`canManage`, publication) or may create projects in it (`canCreateProject`) |
 | `GET /organisations` | any user | the organisations to choose from |
 | `GET /organisations/{orgId}` | anyone who can see it | its name and `hasImage` |
 | `GET /organisations/{orgId}/image` | anyone who can see it | its image |
 | `GET /organisations/{orgId}/projects` | anyone who can see it | the project list |
 | `GET /projects/{projectId}` | anyone with access | fetch one project; doubles as the access check |
-| `POST /organisations/{orgId}/projects` | manager of the organisation, admin | create a project |
-| `PUT /projects/{projectId}` | manager of the organisation, admin | rename a project |
+| `POST /organisations/{orgId}/projects` | manager or member of the organisation, admin | create a project (the Catalogue records the creator) |
+| `PUT /projects/{projectId}` | whoever may edit the project (`permissions.edit`) | rename a project |
 | `GET /projects/{projectId}/image` | anyone with access | the project's image |
-| `POST`, `DELETE /projects/{projectId}/image` | manager of the organisation, admin | set, remove the image |
-| `DELETE /projects/{projectId}` | manager of the organisation, admin | soft-delete a project (*not called by this tool*) |
+| `POST`, `DELETE /projects/{projectId}/image` | whoever may edit the project | set, remove the image |
+| `DELETE /projects/{projectId}` | manager of the organisation, admin (never the creator) | soft-delete a project (*not called by this tool*) |
 | `GET /projects/{projectId}/access?subject=` | user or service | point check for another subject (*not called*) |
 | `GET /tools/{slug}` | any user | the registry entry of a tool (*not called*) |
 
-The Catalogue has more (invitations, managers, restore). Those are the Portal's business; a tool
-does not need them.
+The Catalogue has more (invitations, members, managers, restore). Those are the Portal's
+business; a tool does not need them.
 
 ### `GET /me/authorization`
 
@@ -53,14 +53,22 @@ does not need them.
   "platformAdmin": false,
   "managedOrganisations": ["<orgId>", "…"],
   "projectMemberships": [{ "projectId": "<uuid>", "orgId": "<uuid>", "role": "CURATOR" }],
+  "memberOrganisations": ["<orgId>", "…"],
+  "createdProjects": [{ "projectId": "<uuid>", "orgId": "<uuid>" }],
   "etag": "…",
   "ttlSeconds": 45
 }
 ```
 
-- `managedOrganisations`: organisations the caller manages. Managing an organisation implies
-  curator rights on all its projects; those projects are *not* repeated in `projectMemberships`.
-- `projectMemberships`: projects the caller was given individually. `CURATOR` is the only role.
+- `managedOrganisations`: organisations the caller **manages**. A manager sees and manages every
+  project there; those projects are *not* repeated in `projectMemberships`. Only this field means
+  "manager": publication and retiring rows depend on it.
+- `projectMemberships`: projects the caller curates. `CURATOR` is the only project role.
+- `memberOrganisations`: organisations the caller is a **member** of: they may create projects
+  there and see only the ones they created or curate. Never treat it as management.
+- `createdProjects`: projects the caller created and still has creator rights on.
+- `memberOrganisations` and `createdProjects` are absent from a Catalogue older than the role
+  model; read them as empty.
 - The response is cacheable for `ttlSeconds`, and the endpoint accepts `If-None-Match` with the
   `etag` to answer `304` when nothing changed.
 
@@ -89,7 +97,11 @@ does not need them.
   tool's to open, even when the user has access to it.
 
 `GET /organisations/{orgId}/projects` returns an array of the same object: all projects of the
-organisation for a manager, only their own for a curator.
+organisation for a manager; for anyone else only the ones they curate or created (a partial list).
+
+Each project also carries `createdBy` (the creator's user id, null when unknown) and
+`permissions` for the caller: `{ "edit": true, "delete": false, "inviteCurators": false }`. `edit`
+covers the title, the image and the content in the tool. Absent from an older Catalogue.
 
 ### `POST /organisations/{orgId}/projects`
 
@@ -100,8 +112,9 @@ organisation for a manager, only their own for a curator.
 - All three fields are required. `name` is at most 200 characters; `slug` matches
   `[a-z0-9][a-z0-9-]{1,62}`.
 - `toolSlug` must name a registered tool. It and `slug` are immutable afterwards.
-- `201` with the project, whose `id` is the canonical UUID. `403` when the caller does not manage
-  the organisation. A slug already in use among live projects is refused.
+- `201` with the project, whose `id` is the canonical UUID; the caller is recorded as its creator.
+  `403` when the caller is neither a manager nor a member of the organisation. A slug already in
+  use among live projects is refused.
 - There is no description field. Descriptions and any other tool data stay in the tool.
 
 ### `PUT /projects/{projectId}`
@@ -110,7 +123,8 @@ organisation for a manager, only their own for a curator.
 { "name": "Roman baths, evening tour" }
 ```
 
-Changes the name only. Managers of the organisation and admins; `403` for a curator.
+Changes the name only. Whoever may edit the project (managers of the organisation, its curators,
+its creator while a member, admins); `403` for anyone else.
 
 ### Images
 
@@ -123,7 +137,8 @@ backend proxies them.
 
 ### `DELETE /projects/{projectId}`
 
-Soft-deletes the project: `204`. Managers of the organisation and admins; `403` for a curator.
+Soft-deletes the project: `204`. Managers of the organisation and admins; `403` for a curator or
+for the member who created it.
 Afterwards `GET /projects/{projectId}` answers `404` for everyone. Only a platform admin can
 restore it, in the Portal.
 
@@ -143,7 +158,7 @@ present ([reconciliation.md](./reconciliation.md)).
 |---|---|
 | `200`, `201`, `204` | proceed |
 | `401` | the forwarded token was not accepted: expired, or wrong issuer or audience. Answer `401` so the frontend signs in again. |
-| `403` | the user is known but may not do this (for example a curator deleting). Answer `403` and say so in the UI. |
+| `403` | the user is known but may not do this (for example a curator or a member deleting). Answer `403` and say so in the UI. |
 | `404` | no access or gone. Answer `404`, and treat a local row for that id as stale. |
 | `409`, `400`, `413`, `415`, `422` | the request was refused (slug taken, invalid name, unsupported image). Pass the message on. |
 | `5xx`, timeout | the Catalogue is unavailable. Answer `503`; never fall back to "allowed". |

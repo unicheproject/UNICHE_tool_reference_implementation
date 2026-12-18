@@ -13,12 +13,14 @@ import eu.uniche.tool.authoring.platform.catalogue.CatalogueModel.Authorization;
 import eu.uniche.tool.authoring.platform.security.CurrentUser;
 
 /**
- * Whether the signed-in user is a manager of an organisation (or a platform admin).
+ * The signed-in user's organisation-level rights: manager (or platform admin), and whether they may
+ * create projects (managers and members).
  *
  * <p>The answer always comes from the Catalogue's {@code GET /me/authorization}, never from the
- * token. It is used for two things: to tell the UI which controls to offer, and to enforce the one
- * rule the Catalogue cannot enforce for us, because the data is the tool's own: only managers
- * publish a project.
+ * token. It is used to tell the UI which controls to offer, and to enforce the rules the Catalogue
+ * cannot enforce for us because the data is the tool's own: only a manager of the organisation (or
+ * an admin) publishes a project — a member, even the project's creator, and a curator do not; and
+ * only a manager's list is complete enough to retire rows of projects deleted elsewhere.
  *
  * <p>The Catalogue says how long its answer may be cached ({@code ttlSeconds}, under a minute). That
  * is also how long a revoked right keeps working here.
@@ -42,8 +44,14 @@ public class Permissions {
 		this.currentUser = currentUser;
 	}
 
+	/** Manager of the organisation or platform admin: sees all its projects, may publish. */
 	public boolean canManage(UUID orgId) {
 		return authorization().canManage(orgId);
+	}
+
+	/** Manager or member of the organisation, or platform admin: may create projects there. */
+	public boolean canCreateProject(UUID orgId) {
+		return authorization().canCreateProject(orgId);
 	}
 
 	private Authorization authorization() {

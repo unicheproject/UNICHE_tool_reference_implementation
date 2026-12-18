@@ -94,7 +94,7 @@ async function submit() {
     <div class="section-head">
       <h2>Projects</h2>
       <button
-        v-if="organisation.canManage && !creating"
+        v-if="(organisation.canCreateProject ?? organisation.canManage) && !creating"
         type="button"
         class="primary"
         data-testid="new-project"
@@ -139,8 +139,8 @@ async function submit() {
 
     <p v-if="projects.length === 0" class="empty" data-testid="no-projects">
       No projects yet.
-      <template v-if="!organisation.canManage">
-        A manager of the organisation creates projects and shares them with you.
+      <template v-if="!(organisation.canCreateProject ?? organisation.canManage)">
+        A manager or member of the organisation creates projects and shares them with you.
       </template>
     </p>
     <ul v-else class="list" data-testid="projects">

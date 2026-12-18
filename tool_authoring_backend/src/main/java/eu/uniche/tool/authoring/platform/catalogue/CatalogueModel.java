@@ -19,9 +19,13 @@ public final class CatalogueModel {
 	public record Organisation(UUID id, String name, String slug, String status, boolean hasImage) {
 	}
 
-	/** {@code GET /projects/{id}} and the entries of {@code GET /organisations/{id}/projects}. */
+	/**
+	 * {@code GET /projects/{id}} and the entries of {@code GET /organisations/{id}/projects}.
+	 * @param permissions what the caller may do with the project, as the Catalogue computed it; null
+	 * from a Catalogue older than its role model
+	 */
 	public record Project(UUID id, UUID orgId, String name, String slug, String status, boolean hasImage, Tool tool,
-			Instant updatedAt) {
+			Instant updatedAt, ProjectPermissions permissions) {
 
 		/** An archived project stays visible but is not edited. */
 		public boolean archived() {
@@ -33,23 +37,40 @@ public final class CatalogueModel {
 		}
 	}
 
+	/**
+	 * The caller's rights on one project. {@code edit} covers the title, the image and the content in
+	 * the tool; there is no publish right here: publication is the tool's own rule.
+	 */
+	public record ProjectPermissions(boolean edit, boolean delete, boolean inviteCurators) {
+	}
+
 	/** The authoring tool a project was created for. */
 	public record Tool(String slug, String name) {
 	}
 
 	/**
 	 * {@code GET /me/authorization}: what the caller may do, as the Catalogue resolved it.
-	 * @param managedOrganisations organisations the caller manages; managing implies curator rights
-	 * on all their projects
-	 * @param projectMemberships projects the caller was given individually
+	 * @param managedOrganisations organisations the caller manages (Organisation Manager): they see
+	 * and manage every project there
+	 * @param projectMemberships projects the caller curates (Project Curator)
+	 * @param memberOrganisations organisations the caller is a member of (Organisation Member): they
+	 * create projects there and see only the ones they created or curate; null from an older Catalogue
 	 * @param ttlSeconds how long the answer may be cached
 	 */
 	public record Authorization(String subject, boolean platformAdmin, List<UUID> managedOrganisations,
-			List<Membership> projectMemberships, long ttlSeconds) {
+			List<Membership> projectMemberships, List<UUID> memberOrganisations, long ttlSeconds) {
 
-		/** Managers of the organisation and platform admins may create, rename, illustrate, publish. */
+		/**
+		 * Manager of the organisation, or platform admin. Such a user sees every project of the
+		 * organisation, and among the platform roles only they may publish. Membership never counts.
+		 */
 		public boolean canManage(UUID orgId) {
 			return platformAdmin || (managedOrganisations != null && managedOrganisations.contains(orgId));
+		}
+
+		/** Managers, members and platform admins may create projects in the organisation. */
+		public boolean canCreateProject(UUID orgId) {
+			return canManage(orgId) || (memberOrganisations != null && memberOrganisations.contains(orgId));
 		}
 	}
 

@@ -62,6 +62,11 @@ run and test; keep both current when a command, variable, hostname or port chang
   but a clear answer becomes `503`; a failure never grants access.
 - A controller obtains a project only through `ProjectAccess` (`requireProject`,
   `requireWritable`, `requireManager`). No project-scoped route skips it.
+- Roles come from the Catalogue: Organisation Manager, Organisation Member, Project Curator, and
+  platform admin. `canManage` (`managedOrganisations`) means manager or admin and is the only
+  basis for publication and for retiring rows; never widen it to members (their lists are
+  partial). Edit rights come from the Catalogue's per-project `permissions.edit`. The Catalogue
+  has no publish permission.
 - The Catalogue project UUID is the primary key of `project`. Title and image are changed at the
   Catalogue; description, assets and `published` are the tool's.
 - A Catalogue `404` soft-deletes a companion row only when the asker manages the row's

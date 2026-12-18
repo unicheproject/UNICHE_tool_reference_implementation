@@ -34,9 +34,11 @@ import eu.uniche.tool.authoring.storage.ImageValidator;
  * different rule:
  *
  * <pre>
- * title, image   → the Catalogue        the Catalogue allows managers and admins, and refuses others
- * description    → this tool            anyone with access to the project
- * publication    → this tool            managers and admins; checked here, with the Catalogue's data
+ * title, image   → the Catalogue        anyone who may edit the project (managers, its curators, its
+ *                                       creator while a member, admins); the Catalogue refuses others
+ * description    → this tool            anyone who may edit the project (checked here)
+ * publication    → this tool            managers of the organisation and admins only; checked here,
+ *                                       with the Catalogue's data. Never members or curators.
  * </pre>
  *
  * Every method starts with {@link ProjectAccess}: there is no way to reach a project without the
@@ -86,7 +88,7 @@ public class ProjectController {
 		return ProjectView.of(context.catalogue(), context.row(), context.canManage());
 	}
 
-	/** Renames the project in the Catalogue. A curator gets the Catalogue's 403. */
+	/** Renames the project in the Catalogue, which decides who may (see the class comment). */
 	@PutMapping("/title")
 	ProjectView rename(@PathVariable UUID projectId, @RequestBody TitleRequest request) {
 		ProjectContext context = access.requireWritable(projectId);
@@ -108,7 +110,10 @@ public class ProjectController {
 		return reload(context);
 	}
 
-	/** Shows the project in, or hides it from, the anonymous experience app. Managers and admins. */
+	/**
+	 * Shows the project in, or hides it from, the anonymous experience app. Managers of the
+	 * organisation and admins only: a member who created the project, or a curator, gets 403.
+	 */
 	@PutMapping("/publication")
 	ProjectView publish(@PathVariable UUID projectId, @RequestBody PublicationRequest request) {
 		ProjectContext context = access.requireManager(projectId);
@@ -139,7 +144,7 @@ public class ProjectController {
 			.body(image.bytes());
 	}
 
-	/** Sets or replaces the image in the Catalogue. A curator gets the Catalogue's 403. */
+	/** Sets or replaces the image in the Catalogue, which decides who may. */
 	@PostMapping("/image")
 	ProjectView setImage(@PathVariable UUID projectId, @RequestParam("file") MultipartFile file) throws IOException {
 		ProjectContext context = access.requireWritable(projectId);
@@ -150,7 +155,7 @@ public class ProjectController {
 		return afterCatalogueChange(context, updated);
 	}
 
-	/** Removes the image from the Catalogue. A curator gets the Catalogue's 403. */
+	/** Removes the image from the Catalogue, which decides who may. */
 	@DeleteMapping("/image")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	void removeImage(@PathVariable UUID projectId) {

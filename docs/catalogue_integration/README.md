@@ -58,29 +58,38 @@ The Catalogue is the **single source of truth for authorization** on the platfor
 - **organisations**;
 - **projects**, each belonging to one organisation and to one authoring tool;
 - the **authoring-tool registry** (which tools exist, by slug);
-- **manager assignments** (a user manages an organisation) and **project memberships** (a user is
-  a curator of a project).
+- the **roles**: Organisation Manager and Organisation Member (on an organisation), Project
+  Curator (on one project), plus platform admins.
 
-The rule it applies is the same for every tool:
+The rule it applies is the same for every tool, judged against the target project P and its
+organisation O (one person can hold different roles in different places):
 
-```
-allow an action on project P (in organisation O) if
-     the user is a platform admin
-  OR the user is a manager of O        (a manager is a curator on all projects of O)
-  OR the user is a curator of P
-```
+| | admin | manager of O | member of O | curator of P |
+|---|:-:|:-:|:-:|:-:|
+| see and edit P (title, image, content in the tool) | ✓ | ✓ all projects of O | only if they created P | ✓ |
+| create a project in O | ✓ | ✓ | ✓ | |
+| delete P | ✓ | ✓ | never, not even their own | |
+| invite curators to P | ✓ | ✓ | only if they created P | |
 
-Some actions are narrower: creating, renaming and deleting a project, and changing its image, are
-for managers of the organisation and platform admins only. The Catalogue enforces all of this
-itself.
+A member's creator rights last only while they are still a member of O. The Catalogue enforces
+all of this itself, and returns with each project a `permissions` object (`edit`, `delete`,
+`inviteCurators`) saying what the caller may do with it. A Catalogue older than this role model
+knew only managers and curators, sent no `permissions`, and let only managers rename or change the
+image; the tool falls back to that when `permissions` is absent.
 
 **A tool never re-implements the rule.** It asks the Catalogue, with the user's own token, and
 acts on the answer. None of these rights are in the token.
 
 The one thing a tool has to decide itself is who may change a field that exists *only in the
 tool*, because the Catalogue cannot refuse what it does not know. This tool has one such case:
-publishing a project to the anonymous experience app is for managers and admins. The backend
-decides it from the Catalogue's own answer to `GET /me/authorization`, never from the token.
+publishing a project to the anonymous experience app is for managers of the organisation and
+admins — never a member, even the one who created the project, and never a curator. The
+Catalogue has no publish permission; the backend decides it from the Catalogue's own answer to
+`GET /me/authorization` (`managedOrganisations`), never from the token.
+
+**Only a manager's list is complete.** A member or curator sees a subset of an organisation's
+projects, so a tool must never conclude from their list (or from a `404` they get) that a project
+was deleted: retiring, hiding or unpublishing rows is done only on a manager's or admin's answer.
 
 ## The model in five rules
 

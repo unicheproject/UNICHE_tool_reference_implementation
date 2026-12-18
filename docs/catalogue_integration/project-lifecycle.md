@@ -35,7 +35,7 @@ sequenceDiagram
     API->>CAT: GET /api/v1/organisations + Bearer {same token}
     CAT-->>API: organisations the user can see
     API->>CAT: GET /api/v1/me/authorization (cached)
-    API-->>SPA: organisations, each with canManage
+    API-->>SPA: organisations, each with canManage and canCreateProject
     alt none
         SPA-->>U: "No organisation found"
     end
@@ -63,8 +63,9 @@ sequenceDiagram
 - The filter on `tool.slug` is what makes the list *this tool's* projects.
 - A project in the list may have no companion row yet. It gets one when it is opened.
 - A manager's list is complete. So when a manager lists, companion rows of that organisation that
-  are missing from the list are soft-deleted: those projects were deleted elsewhere. A curator's
-  list is partial and proves nothing.
+  are missing from the list are soft-deleted: those projects were deleted elsewhere. A member's or
+  curator's list is partial (what they created or curate) and proves nothing: it never retires,
+  hides or unpublishes anything.
 
 ## Open a project
 
@@ -84,7 +85,7 @@ sequenceDiagram
     alt 200 and tool.slug is this tool
         CAT-->>API: project
         API->>API: upsert the companion row
-        API-->>SPA: project + tool fields + canManage
+        API-->>SPA: project + tool fields + canManage, canEditDetails, canPublish
     else 404, or a project of another tool
         CAT-->>API: 404
         API->>API: if the asker manages the row's organisation: soft-delete the row
@@ -105,8 +106,8 @@ sequenceDiagram
 
 ## Create a project
 
-Projects are created *in the Catalogue*, from the tool ("create-up"). Only managers of the
-organisation and admins may create.
+Projects are created *in the Catalogue*, from the tool ("create-up"). Managers and members of the
+organisation and admins may create; the Catalogue records the creator.
 
 ```mermaid
 sequenceDiagram
@@ -115,7 +116,7 @@ sequenceDiagram
     participant API as Tool backend
     participant CAT as Catalogue
 
-    note over SPA: "New project" is offered when the organisation's canManage is true
+    note over SPA: "New project" is offered when the organisation's canCreateProject is true
     U->>SPA: title, slug, description
     SPA->>API: POST /api/v1/organisations/{orgId}/projects {name, slug, description}
     API->>CAT: POST /api/v1/organisations/{orgId}/projects {name, slug, toolSlug}
@@ -141,12 +142,12 @@ sequenceDiagram
 
 | Change | Route of the tool | Where it goes | Who may |
 |---|---|---|---|
-| title | `PUT /projects/{id}/title` | `PUT /projects/{id}` at the Catalogue, then the local copy | manager, admin |
-| image | `POST`, `DELETE /projects/{id}/image` | the same at the Catalogue | manager, admin |
+| title | `PUT /projects/{id}/title` | `PUT /projects/{id}` at the Catalogue, then the local copy | whoever may edit the project |
+| image | `POST`, `DELETE /projects/{id}/image` | the same at the Catalogue | whoever may edit the project |
 | slug, organisation, tool | none: immutable | | nobody |
-| description | `PUT /projects/{id}/description` | the tool's database only | anyone with access |
-| assets | `/projects/{id}/assets…` | the tool's database and storage | anyone with access |
-| published | `PUT /projects/{id}/publication` | the tool's database, and the public snapshot | manager, admin |
+| description | `PUT /projects/{id}/description` | the tool's database only | whoever may edit the project |
+| assets | `/projects/{id}/assets…` | the tool's database and storage | whoever may edit the project |
+| published | `PUT /projects/{id}/publication` | the tool's database, and the public snapshot | manager of the organisation, admin (never a member or curator) |
 
 For the first two rows the Catalogue decides who may, and its `403` is passed on. For `published`
 there is nothing in the Catalogue to ask about, so the backend applies the same rule itself, from
@@ -173,7 +174,7 @@ sequenceDiagram
     alt 204
         API->>API: soft-delete the companion row, schedule cleanup of its content
         API-->>SPA: 204
-    else 403 (a curator)
+    else 403 (a curator, or the member who created it)
         API-->>SPA: 403
     end
 ```

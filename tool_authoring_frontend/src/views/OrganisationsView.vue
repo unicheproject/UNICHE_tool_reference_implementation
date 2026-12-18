@@ -42,6 +42,7 @@ onMounted(load)
         <span v-else class="thumb placeholder" aria-hidden="true">{{ organisation.name.charAt(0) }}</span>
         <span class="card-title">{{ organisation.name }}</span>
         <span v-if="organisation.canManage" class="badge">Manager</span>
+        <span v-else-if="organisation.canCreateProject" class="badge">Member</span>
       </RouterLink>
     </li>
   </ul>

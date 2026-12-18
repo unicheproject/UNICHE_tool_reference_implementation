@@ -26,7 +26,11 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Stands in for the UNICHE Catalogue in tests. It serves the endpoints the tool uses, over real
  * HTTP, and applies the platform's authorization rule to whoever the bearer token names: platform
- * admin, manager of the organisation, or curator of the project.
+ * admin, manager of the organisation, member of the organisation (sees and edits only the projects
+ * they created, while still a member), or curator of the project (sees and edits it).
+ *
+ * <p>With {@link #legacy} set it answers like a Catalogue older than the role model: no member
+ * fields, no {@code permissions}, and only managers may change a project.
  *
  * <p>It also records the {@code Authorization} header of every request, which is how tests prove
  * that the tool forwards the user's own token.
@@ -77,6 +81,14 @@ final class StubCatalogue {
 
 	private final Map<String, Set<UUID>> curators = new LinkedHashMap<>();
 
+	private final Map<String, Set<UUID>> members = new LinkedHashMap<>();
+
+	/** Who created each project (kept when they leave the organisation, as in the Catalogue). */
+	private final Map<UUID, String> creators = new LinkedHashMap<>();
+
+	/** Answer like a Catalogue from before the role model (see the class comment). */
+	volatile boolean legacy = false;
+
 	/** The Authorization header of every request received, in order. */
 	final List<String> authorizationHeaders = new CopyOnWriteArrayList<>();
 
@@ -109,6 +121,9 @@ final class StubCatalogue {
 		admins.clear();
 		managers.clear();
 		curators.clear();
+		members.clear();
+		creators.clear();
+		legacy = false;
 		authorizationHeaders.clear();
 		failWith = 0;
 		lastCreateRequest = null;
@@ -142,6 +157,18 @@ final class StubCatalogue {
 		curators.computeIfAbsent(subject, key -> new HashSet<>()).add(projectId);
 	}
 
+	void member(String subject, UUID orgId) {
+		members.computeIfAbsent(subject, key -> new HashSet<>()).add(orgId);
+	}
+
+	void leave(String subject, UUID orgId) {
+		members.getOrDefault(subject, new HashSet<>()).remove(orgId);
+	}
+
+	void createdBy(UUID projectId, String subject) {
+		creators.put(projectId, subject);
+	}
+
 	int requestCount() {
 		return authorizationHeaders.size();
 	}
@@ -152,12 +179,31 @@ final class StubCatalogue {
 		return admins.contains(subject) || managers.getOrDefault(subject, Set.of()).contains(orgId);
 	}
 
+	private boolean isMember(String subject, UUID orgId) {
+		return !legacy && members.getOrDefault(subject, Set.of()).contains(orgId);
+	}
+
+	private boolean isActiveCreator(String subject, Project project) {
+		return subject.equals(creators.get(project.id)) && (isMember(subject, project.orgId) || manages(subject, project.orgId));
+	}
+
 	private boolean canSee(String subject, Project project) {
-		return manages(subject, project.orgId) || curators.getOrDefault(subject, Set.of()).contains(project.id);
+		return manages(subject, project.orgId) || curators.getOrDefault(subject, Set.of()).contains(project.id)
+				|| isActiveCreator(subject, project);
+	}
+
+	/** Edit (title, image): every role that sees the project; before the role model, managers only. */
+	private boolean canEdit(String subject, Project project) {
+		return legacy ? manages(subject, project.orgId) : canSee(subject, project);
+	}
+
+	private boolean canCreate(String subject, UUID orgId) {
+		return manages(subject, orgId) || isMember(subject, orgId);
 	}
 
 	private boolean canReach(String subject, UUID orgId) {
-		return manages(subject, orgId) || projects.values().stream().anyMatch(p -> p.orgId.equals(orgId) && canSee(subject, p));
+		return manages(subject, orgId) || isMember(subject, orgId)
+				|| projects.values().stream().anyMatch(p -> p.orgId.equals(orgId) && canSee(subject, p));
 	}
 
 	// --- HTTP ---
@@ -184,9 +230,18 @@ final class StubCatalogue {
 			byte[] body = exchange.getRequestBody().readAllBytes();
 
 			if (path.equals("/api/v1/me/authorization")) {
-				send(exchange, 200, JSON.writeValueAsString(Map.of("subject", subject, "platformAdmin",
+				Map<String, Object> answer = new LinkedHashMap<>(Map.of("subject", subject, "platformAdmin",
 						admins.contains(subject), "managedOrganisations", managers.getOrDefault(subject, Set.of()),
-						"projectMemberships", memberships(subject), "etag", "x", "ttlSeconds", 0)));
+						"projectMemberships", memberships(subject), "etag", "x", "ttlSeconds", 0));
+				if (!legacy) {
+					answer.put("memberOrganisations", members.getOrDefault(subject, Set.of()));
+					answer.put("createdProjects", projects.values()
+						.stream()
+						.filter(p -> isActiveCreator(subject, p))
+						.map(p -> Map.of("projectId", p.id, "orgId", p.orgId))
+						.toList());
+				}
+				send(exchange, 200, JSON.writeValueAsString(answer));
 				return;
 			}
 			if (path.equals("/api/v1/organisations")) {
@@ -227,10 +282,10 @@ final class StubCatalogue {
 			send(exchange, 200, JSON.writeValueAsString(projects.values()
 				.stream()
 				.filter(p -> p.orgId.equals(orgId) && canSee(subject, p))
-				.map(StubCatalogue::json)
+				.map(p -> json(subject, p))
 				.toList()));
 		}
-		else if (!manages(subject, orgId)) {
+		else if (!canCreate(subject, orgId)) {
 			forbidden(exchange);
 		}
 		else {
@@ -244,7 +299,8 @@ final class StubCatalogue {
 			Project created = new Project(UUID.randomUUID(), orgId, request.get("name").asString(), slug,
 					request.get("toolSlug").asString());
 			projects.put(created.id, created);
-			send(exchange, 201, JSON.writeValueAsString(json(created)));
+			creators.put(created.id, subject);
+			send(exchange, 201, JSON.writeValueAsString(json(subject, created)));
 		}
 	}
 
@@ -256,17 +312,17 @@ final class StubCatalogue {
 			return;
 		}
 		boolean read = method.equals("GET");
-		if (!read && !manages(subject, project.orgId)) {
+		if (!read && !canEdit(subject, project)) {
 			forbidden(exchange);
 			return;
 		}
 		if (sub == null && read) {
-			send(exchange, 200, JSON.writeValueAsString(json(project)));
+			send(exchange, 200, JSON.writeValueAsString(json(subject, project)));
 		}
 		else if (sub == null) {
 			project.name = JSON.readTree(body).get("name").asString();
 			project.updatedAt = Instant.now();
-			send(exchange, 200, JSON.writeValueAsString(json(project)));
+			send(exchange, 200, JSON.writeValueAsString(json(subject, project)));
 		}
 		else if (read) {
 			image(exchange, project.image);
@@ -279,7 +335,7 @@ final class StubCatalogue {
 		else {
 			project.image = filePart(body);
 			project.updatedAt = Instant.now();
-			send(exchange, 200, JSON.writeValueAsString(json(project)));
+			send(exchange, 200, JSON.writeValueAsString(json(subject, project)));
 		}
 	}
 
@@ -299,10 +355,16 @@ final class StubCatalogue {
 				org.image() != null);
 	}
 
-	private static Map<String, Object> json(Project p) {
-		return Map.of("id", p.id, "orgId", p.orgId, "name", p.name, "slug", p.slug, "status", p.status, "hasImage",
-				p.image != null, "tool", Map.of("slug", p.toolSlug, "name", p.toolSlug), "updatedAt",
-				p.updatedAt.toString(), "somethingTheToolDoesNotKnow", true);
+	private Map<String, Object> json(String subject, Project p) {
+		Map<String, Object> json = new LinkedHashMap<>(Map.of("id", p.id, "orgId", p.orgId, "name", p.name, "slug",
+				p.slug, "status", p.status, "hasImage", p.image != null, "tool",
+				Map.of("slug", p.toolSlug, "name", p.toolSlug), "updatedAt", p.updatedAt.toString(),
+				"somethingTheToolDoesNotKnow", true));
+		if (!legacy) {
+			json.put("permissions", Map.of("edit", canEdit(subject, p), "delete", manages(subject, p.orgId),
+					"inviteCurators", manages(subject, p.orgId) || isActiveCreator(subject, p)));
+		}
+		return json;
 	}
 
 	/** The content of the single file part of a multipart body. */
@@ -333,7 +395,7 @@ final class StubCatalogue {
 	}
 
 	private static void forbidden(HttpExchange exchange) throws IOException {
-		send(exchange, 403, "{\"code\":\"FORBIDDEN\",\"message\":\"Manager of the organisation required\"}");
+		send(exchange, 403, "{\"code\":\"FORBIDDEN\",\"message\":\"Not allowed for this user\"}");
 	}
 
 	private static void send(HttpExchange exchange, int status, String json) throws IOException {

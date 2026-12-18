@@ -440,8 +440,17 @@ try {
   await signIn(curator, env.E2E_CURATOR_USER, env.E2E_CURATOR_PASSWORD)
   await curator.getByTestId('project-title').waitFor()
   check('the Portal deep link survives the login and opens the project', curator.url() === `${AUTHORING}/projects/${projectId}`, curator.url())
-  check('no rename', (await count(curator, 'title-edit')) === 0)
-  check('no image controls', (await count(curator, 'project-image-input')) === 0)
+  // A Catalogue with the role model sends `permissions` with each project. There a curator may edit
+  // the project assigned to them, title and image included; before it, only managers could. Neither
+  // lets a curator publish. The checks follow whichever Catalogue this run talks to.
+  const roleModel = inCatalogue.permissions !== undefined
+  if (roleModel) {
+    check('rename offered (curators edit their project)', (await count(curator, 'title-edit')) === 1)
+    check('image controls offered', (await count(curator, 'project-image-input')) === 1)
+  } else {
+    check('no rename', (await count(curator, 'title-edit')) === 0)
+    check('no image controls', (await count(curator, 'project-image-input')) === 0)
+  }
   check('no publish control', (await count(curator, 'publication-toggle')) === 0)
   check('the project image is visible to the curator', await imagesLoaded(curator, byTestId('project-image')))
   const curatorDescription = `${description}\nEdited by the curator.`
@@ -468,10 +477,14 @@ try {
     const response = await api(method, path, { token: curatorToken, ...options })
     check(`${description} → 403`, response.status === 403, `${response.status} ${response.body}`)
   }
-  await refused('rename', 'PUT', `/projects/${projectId}/title`, { json: { name: 'Hijacked' } })
+  if (!roleModel) {
+    // With the role model these are allowed for a curator; this run does not exercise them, so the
+    // shared test project keeps its name and image.
+    await refused('rename', 'PUT', `/projects/${projectId}/title`, { json: { name: 'Hijacked' } })
+    await refused('replace the image', 'POST', `/projects/${projectId}/image`, { file: png('x.png', RED_PNG) })
+    await refused('remove the image', 'DELETE', `/projects/${projectId}/image`)
+  }
   await refused('unpublish', 'PUT', `/projects/${projectId}/publication`, { json: { published: false } })
-  await refused('replace the image', 'POST', `/projects/${projectId}/image`, { file: png('x.png', RED_PNG) })
-  await refused('remove the image', 'DELETE', `/projects/${projectId}/image`)
   await refused('create a project', 'POST', `/organisations/${orgId}/projects`, { json: { name: 'Curator project', slug: 'curator-project' } })
   check('without a token → 401', (await api('GET', `/projects/${projectId}`)).status === 401)
   const after = await (await fetch(`${CATALOGUE}/projects/${projectId}`, { headers: bearer(adminToken) })).json()

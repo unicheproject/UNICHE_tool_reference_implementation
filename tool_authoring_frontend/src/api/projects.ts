@@ -1,7 +1,8 @@
 // One project. Each kind of change has its own call because each has a different owner:
-//   title, image   → the Catalogue (managers of the organisation and admins)
-//   description    → this tool     (anyone with access to the project)
-//   publication    → this tool     (managers and admins)
+//   title, image   → the Catalogue (anyone who may edit the project: managers of the organisation,
+//                                   its curators, its creator while a member, admins)
+//   description    → this tool     (anyone who may edit the project)
+//   publication    → this tool     (managers of the organisation and admins only)
 import { apiDelete, apiJson, apiSend, apiUpload } from '../platform/http'
 
 export interface Project {
@@ -17,10 +18,14 @@ export interface Project {
   description: string
   /** Tool field: whether the anonymous experience app shows the project. */
   published: boolean
-  /** The user may rename, change the image and publish. A hint for the UI; the server decides. */
+  /** The user manages the organisation (manager or admin). Kept for older code; same as canPublish. */
   canManage: boolean
   /** Archived in the Catalogue: shown, not changed. */
   readOnly: boolean
+  /** The user may change the title and the image. A hint for the UI; the server decides. */
+  canEditDetails: boolean
+  /** The user may publish or unpublish (managers of the organisation and admins). A hint for the UI. */
+  canPublish: boolean
 }
 
 /** Opens a project. The backend checks access with the Catalogue on every call. */

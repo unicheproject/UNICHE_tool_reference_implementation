@@ -83,19 +83,27 @@ public class ProjectAccess {
 		return new ProjectContext(project, row, permissions.canManage(project.orgId()));
 	}
 
-	/** As {@link #requireProject}, and the project must be open for changes. */
+	/**
+	 * As {@link #requireProject}, the project must be open for changes, and the user must have the
+	 * edit right on it (the Catalogue's {@code permissions.edit}; today every role that can see a
+	 * project may edit it). For Catalogue operations (rename, image) the Catalogue checks again.
+	 */
 	public ProjectContext requireWritable(UUID projectId) {
 		ProjectContext context = requireProject(projectId);
 		if (context.readOnly()) {
 			throw ApiException.conflict("PROJECT_ARCHIVED", "This project is archived and cannot be changed.");
+		}
+		if (!context.canEditContent()) {
+			throw ApiException.forbidden("You cannot edit this project.");
 		}
 		return context;
 	}
 
 	/**
 	 * As {@link #requireWritable}, and the user must be a manager of the organisation or an admin.
-	 * Needed only for what the Catalogue cannot refuse on our behalf, because it concerns the tool's
-	 * own data; for Catalogue operations (rename, image) the Catalogue's own 403 is the control.
+	 * Used for publication, which is the tool's own data, so the Catalogue cannot refuse it on our
+	 * behalf. Among the platform roles only a manager publishes: a member (even the project's
+	 * creator) and a curator do not.
 	 */
 	public ProjectContext requireManager(UUID projectId) {
 		ProjectContext context = requireWritable(projectId);
@@ -142,7 +150,8 @@ public class ProjectAccess {
 	 * 404 retired it, a signed-in user without access could take someone else's project offline just
 	 * by asking for its id. A manager of the organisation, or a platform admin, sees every project of
 	 * the organisation, so for them the 404 leaves one explanation. Anyone else gets "not found" and
-	 * the row stays.
+	 * the row stays. That includes an organisation member: they see only the projects they created or
+	 * curate, so membership must never be treated as management here.
 	 */
 	private void retireIfGone(UUID projectId) {
 		projects.findOrgId(projectId).filter(permissions::canManage).ifPresent(orgId -> projects.softDelete(projectId));
